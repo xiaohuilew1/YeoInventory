@@ -114,9 +114,9 @@ The sign-in expires after some hours. When a script says the CLI is not logged i
    audit trail), the UI rules (desktop 1440 px, light theme, allowed font sizes, "·" as separator) and the build order.
    The `design/` mock-ups it mentions are not part of this repository.
 6. The app starts **empty**. Never seed demo data (CLAUDE.md rule); data enters through the UI.
-7. Before building anything from the feature checklist, read [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md): it lists what is
-   missing, the decisions already agreed (email, order intake, tables, role access, Groq) and the build order. Do not start
-   building until the owner approves the plan, and ask the owner twice before any `npm run db:reset`.
+7. The feature checklist (`YEO INVENTORY FEATURE CHECKLIST.txt`, one folder above this repository) is built in full.
+   [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) keeps the decisions behind it (email, order intake, tables, role access,
+   Groq). Ask the owner twice before any `npm run db:reset`.
 8. Windows/PowerShell notes for tool shells on the owner's PC: a terminal opened before a tool was installed has a stale
    PATH (the deploy scripts refresh it themselves); set `PYTHONUTF8=1` before calling the AWS CLI (otherwise it crashes
    printing non-ASCII text); pass JSON to the AWS CLI with `file://` instead of inline quotes; keep `.ps1` files ASCII-only
@@ -125,20 +125,22 @@ The sign-in expires after some hours. When a script says the CLI is not logged i
 
 ## 2. What the app does
 
-Multi-tenant by company: registering creates a company and a company code (`YEO-0001`, `YEO-0002`, …); staff join with that code.
+Multi-tenant by company: registering creates a company and a company code (`YEO-0001`, `YEO-0002`, …). The code enrols a
+device (a till or tablet) so general staff can sign in on it.
 
 | Module | What it does |
 |---|---|
-| Sign in / register | E-mail + password + 6-digit code (**the code is a stub**: any 6 digits except `000000` work), optional Google sign-in, register with company setup, staff join with the company code, password reset. 3 wrong passwords lock the account. |
-| Dashboard | Overview tiles, insights, activity |
-| Ingredients | Register with search/filters, add/edit/archive, stock receive/remove (batches with expiry, waste reasons), audit trail |
-| Menu | Dishes with availability, recipes (ingredients per dish), categories, archive, audit trail |
-| Orders | Recorded manually by staff. Statuses Processing / Completed / Amended / Voided / Archived. Stock is deducted when an order becomes **Completed**. |
-| Suppliers | Restock suggestions, purchase orders (suggestion → draft → submitted → owner approves or rejects → confirmed → received) with a PDF view, supplier directory |
-| Reports | Analytics page plus a report builder (3 report types × weekly/monthly/yearly/date range). Reports are also generated automatically every night at 12:00 AM (an in-process timer). |
-| Staff, Profile, Bell | Owner manages administrators and staff; profile and company settings; notification bell |
+| Sign in / register | The business owner registers (name, email, password twice, then the company) with a 6-digit passcode sent by email, or with Google. The business owner and administrators sign in with email + password + passcode, or Google. General staff pick their name and enter their PIN on an enrolled device. Forgot password by emailed passcode. 3 wrong passwords lock the business owner for 15 minutes, or set an administrator / general staff account to Locked until the business owner unlocks it. **Without SMTP settings no email is sent and the passcode is shown on screen** (for testing). |
+| Dashboard | One per role: stock health, running out, expiring, orders to complete, unavailable dishes; the business owner and administrators also see stock value, purchase orders, deliveries, the sales chart, activity and an insight |
+| Ingredients | Categories and storage locations (the company's own lists), register with expiry status, batches, receive a delivery, record wastage per batch with a reason, stock count with a correction, movement history, archive / restore / delete, alerts, audit trail |
+| Menu | Menu items with recipes (unit conversion), categories, automatic availability, ingredient breakdown with stock on hand, archive / restore / delete, audit trail |
+| Orders | Taken in from the till through the sales feed (`order_intake`, checked every 10 seconds; try `sql/sample_orders.sql` or Orders → Sales feed → Send sample orders). Statuses Processing / Completed / Edited / Voided / Archived. Ingredients are deducted when the order is taken in; edit and void (with a reason) put them back as the rules say. Daily sales record. |
+| Suppliers | Low stock with automatic draft purchase orders (one per supplier), manual purchase orders, submit → business owner approves or rejects → receive per line with expiry dates, cancel with a reason, PDF view, supplier directory with archive / restore, audit trail |
+| Reports | Analytics page; weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; Groq trend insight with a template fallback |
+| Staff, Profile, Bell | The business owner manages administrators and general staff; every role has a profile; the business owner edits the company and can close the company account; notification bell |
 
-Roles: **Business owner**, **Administrator**, general staff (**Cashier**, **Kitchen**; sign in with a 6-digit PIN). Never use the word "manager".
+Roles: **Business owner**, **Administrator**, **general staff** (a position such as Cashier or Kitchen; sign in with a 6-digit PIN).
+Never use the word "manager".
 Every module keeps an audit trail (who did Add / Edit / Delete, newest first). Every input is validated (format, existence, null,
 type, size, limit, range) with the same rules in the browser and the API (`shared/`).
 
@@ -149,15 +151,17 @@ sessions stored in MySQL (`express-session` + `express-mysql-session`). The serv
 
 ```
 client/            React single-page app (client/src/*.tsx, CSS per page); built into client/dist
-server/            Express API: index.ts (entry), db.ts, env.ts, auth.ts, ingredients.ts, menu.ts, orders.ts,
-                   suppliers.ts, reports.ts, dashboard.ts, staff.ts, profile.ts, notify.ts, google.ts, common.ts,
-                   audit.ts, stock.ts, reset.ts (db:reset), import.ts (db:import)
+server/            Express API: index.ts (entry), db.ts, env.ts, roles.ts, auth.ts, mail.ts, google.ts, staff.ts,
+                   profile.ts, ingredients.ts, stock.ts, menu.ts, availability.ts, orders.ts, intake.ts (sales feed),
+                   sales.ts, suppliers.ts, drafts.ts, reports.ts, insight.ts (Groq), dashboard.ts, notify.ts,
+                   nightly.ts, common.ts, audit.ts, reset.ts (db:reset), import.ts (db:import)
 shared/            Validation rules and constants used by both browser and API (schemas.ts, validate.ts, codes.ts, …)
-schema.sql         The whole database (17 tables), run on every server start
+schema.sql         The whole database (16 data dictionary tables plus order_intake, notifications, sessions), run on every server start
+sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed
 deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.ps1, check.mjs, aws/ (server bootstrap + templates)
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
 FEATURE_GAP_ANALYSIS.md
-                   Feature checklist gap analysis, agreed decisions and build plan (awaiting the owner's approval)
+                   Feature checklist gap analysis and the decisions behind the build (built in December 2026)
 DEPLOYMENT.md      AWS background: investigation, options considered, account limits, evidence, optional hardening (this README is the manual)
 .env.example       Every setting the server reads
 ```
@@ -204,7 +208,8 @@ The server reads `.env` (git-ignored, optional locally) or real environment vari
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection | `localhost`, 3306, `root`, empty, `yeo_inventory` |
 | `DB_SSL` | Encrypted DB connection (`true`/`false`) | on in production, off locally |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (off when empty) | not set in the cloud yet |
-| `GROQ_API_KEY`, `GROQ_MODEL` | AI trend insight in reports: the server calls Groq's chat completions API (the key never reaches the browser). With no key, or when Groq does not answer, the built-in template insight is used | not set in the cloud yet; model default `openai/gpt-oss-20b` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | AI trend insight in reports: the server calls Groq's chat completions API (the key never reaches the browser). With no key, or when Groq does not answer, the built-in template insight is used | model default `openai/gpt-oss-20b` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Emails the 6-digit passcodes (register, sign in, forgot password). With `SMTP_HOST` empty no email is sent and the passcode is shown on screen | port 465; not set in the cloud yet |
 
 In the cloud every setting comes from **SSM Parameter Store** (`/yeo/NAME` → `NAME=value`), refreshed on every deployment (section 10).
 
@@ -589,7 +594,8 @@ Each of these was found by testing, and each can bite again:
   clears it (tested). Regenerating the lock also upgrades other packages (for example vite 8.4.0 → 8.4.2).
 - **Node needs `libatomic` on Amazon Linux 2023** (installed by `user-data.sh`).
 - **The in-process midnight job** means exactly one always-on server instance (no Lambda, no scale-to-zero, no second instance).
-- **Registration is open**: the e-mail code is a stub, so anyone who can reach the site can register a company.
+- **Registration is open** while no SMTP server is set: the passcode is shown on screen, so anyone who can reach the site can register a company.
+  Put the `SMTP_*` settings into SSM to send real emails.
 - **A Windows dump must not go into a default Linux MySQL** (table-name case, section 6).
 - **Free plan**: bigger RDS classes and more than 1 day of backups are refused until the plan is upgraded; the plan (and the account) ends 2027-06-09 unless upgraded.
 - **Smart App Control** on the owner's PC once blocked a freshly downloaded unsigned native binary (rolldown) during a lockfile regeneration; it is now off.

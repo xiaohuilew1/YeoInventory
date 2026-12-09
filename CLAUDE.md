@@ -36,6 +36,10 @@ Each mock is self-contained (CSS + mock JS in one file). The mock JS shows the i
 behavior: validation messages, toasts, modals, state changes. Re-implement that behavior
 against a real backend.
 
+Where the mocks and `YEO INVENTORY FEATURE CHECKLIST.txt` (one folder above this repository) differ, the
+checklist wins: it was built in full in December 2026 (see FEATURE_GAP_ANALYSIS.md). The domain rules
+below describe the app as built.
+
 ## Tech stack
 
 - TypeScript everywhere
@@ -45,20 +49,30 @@ against a real backend.
 
 ## Domain rules (from the mocks)
 
-- Roles: Business owner (Pang) and staff — Administrator (Xiao), Cashier (Sean), Kitchen (Chris).
-  Never use the word "manager"; say business owner or Administrator.
-- Multi-tenant by company: registering creates a company + company code (YEO-XXXX);
-  staff join with that code.
-- Orders are recorded manually by staff (no POS integration).
+- Roles: Business owner (Pang), Administrator (Xiao) and general staff (a position such as
+  Cashier or Kitchen). The business owner creates every staff account. Business owner and
+  administrators sign in with email + password + 6-digit emailed passcode (or Google); general
+  staff pick their name and enter a 6-digit PIN on a device enrolled with the company code.
+  General staff see Dashboard, Ingredients (daily stock work), Menu (view), Orders (view and
+  complete) and Profile. Never use the word "manager"; say business owner or Administrator.
+- Multi-tenant by company: registering creates a company + company code (YEO-####), used to
+  enrol a device for general staff sign-in.
+- Orders come in from the till through the sales feed (the order_intake table; see
+  sql/sample_orders.sql). There is no "record new order" form. Statuses: Processing /
+  Completed / Edited / Voided / Archived. Ingredients are deducted when an order is taken in.
+- Menu availability is automatic (recipe and usable stock); there is no manual toggle.
 - Every input applies 7 validation checks where sensible: format, existence (DB lookup),
   null, data type, size (char count), limit (single bound), range (two bounds).
   Error messages red, success messages green — copy them from the mocks.
-- Audit trail per module: who did Add / Edit / Delete (orders: Cancel), newest first.
-- Purchase order flow: suggestion → draft → submitted (Administrator) → owner approves or
-  rejects (reason required) → confirmed → received. PDF view of each PO.
-- Reports auto-generate at 12:00 AM (daily, weekly, monthly, yearly); the owner can also
-  open any period from the builder. Reports include AI insight (advisory only) and an
-  owner remark that is saved. Charts: bar / line / pie as shown in reports.html.
+- Audit trail per module: who did Add / Edit / Delete, with old and new values, newest first.
+- Purchase order flow: low stock → automatic draft (one per supplier), or a draft made by
+  hand → submitted → business owner approves or rejects (reason required) → Approved →
+  Received (quantity and expiry per line). Cancel with a reason any time before Received.
+  PDF view of each PO.
+- Reports: the system files weekly, monthly and yearly reports at 12:00 AM after each period
+  ends; the business owner also generates date range reports and adds remarks. Each report has
+  an AI trend insight (Groq, advisory only; a template when Groq doesn't answer) and charts:
+  bar / line / pie as shown in reports.html. Reports are never deleted.
 
 ## UI rules
 

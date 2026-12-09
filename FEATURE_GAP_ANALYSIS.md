@@ -1,9 +1,14 @@
 # Yeo Inventory · Feature checklist gap analysis
 
 Compares `YEO INVENTORY FEATURE CHECKLIST.txt` against the current code and `schema.sql`.
-Written 2026-12-09. **No source code has been changed.** Only configuration was touched: `.env` was created and
-`.env.example` got a Groq section (see Changes made so far).
-**Approval to build: NOT GRANTED. Nothing else in this file is to be built until the owner approves the plan below.**
+Written 2026-12-09, before the build.
+
+**Status (2026-12-10): approved and built.** The owner approved the plan on 2026-12-10 (menu availability automatic with
+the manual toggle removed; the UI description and data dictionary are the only other spec). Every checklist item is
+implemented: the database was rebuilt from the data dictionary, email passcodes (SMTP, shown on screen without it),
+Google registration, device enrolment, the SQL order feed, automatic and manual purchase orders, saved reports with the
+Groq insight, and server-side role checks for the three roles. The rest of this file is the analysis as it stood
+before the build, kept for the decisions it records.
 
 Scope note: this is a mini assignment, not a production system. Items are rated by how much the checklist
 needs them, not by production hardening.
