@@ -1,0 +1,24 @@
+/* Account menu under the avatar (copied from design/dashboard.html), used by the nav on every page */
+.menu-anchor{position:relative}
+.dropdown{position:absolute;top:46px;right:0;width:308px;z-index:95;background:var(--glass2);backdrop-filter:blur(24px) saturate(1.8);-webkit-backdrop-filter:blur(24px) saturate(1.8);border:1px solid var(--pborder);border-radius:18px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);overflow:hidden;transform-origin:top right;opacity:0;transform:scale(.9) translateY(-8px);pointer-events:none;transition:opacity .22s ease,transform .45s cubic-bezier(.32,.72,0,1)}
+.dropdown.open{opacity:1;transform:none;pointer-events:auto}
+.vwrap{position:relative;overflow:hidden;transition:height .4s cubic-bezier(.32,.72,0,1)}
+.view{transition:opacity .28s ease,transform .45s cubic-bezier(.32,.72,0,1)}
+#vMain{padding-bottom:12px}
+#vDev{position:absolute;top:0;left:0;right:0;transform:translateX(105%);opacity:0;pointer-events:none}
+.vwrap.devon #vMain{transform:translateX(-28px);opacity:0;pointer-events:none}
+.vwrap.devon #vDev{transform:none;opacity:1;pointer-events:auto}
+.idhead{display:flex;align-items:center;gap:11px;padding:14px 16px 10px}
+.shopav{width:40px;height:40px;border-radius:12px;background:var(--inkbtn);color:var(--inkbtn-fg);font-size:13px;font-weight:700;letter-spacing:.3px;display:flex;align-items:center;justify-content:center;flex:none}
+.idhead .o{font-size:13px;font-weight:700}
+.idhead .uline{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink2);margin-top:2px}
+.rbadge{font-size:9px;font-weight:700;color:var(--green);background:var(--greenbg);border-radius:99px;padding:2px 8px;letter-spacing:.2px}
+.idhead .e{font-size:11px;color:var(--ink3);margin-top:1px}
+.dropdown .mi{display:flex;align-items:center;gap:11px;width:100%;border:none;background:transparent;padding:11px 16px;font-size:13px;font-weight:600;color:var(--ink2);cursor:pointer;text-align:left;transition:background-color .15s ease,color .15s ease}
+.dropdown .mi:hover{background:var(--chip);color:var(--ink)}
+.dropdown .mi svg{flex:none}
+.milbl{display:flex;flex-direction:column;gap:1px}
+.milbl small{font-size:11px;font-weight:600;color:var(--ink3)}
+.mi .chev{margin-left:auto;color:var(--ink3)}
+.dropdown .mi.signout{color:var(--red);border-top:1px solid var(--hair);margin-top:4px;padding-top:12px;padding-bottom:12px}
+.dropdown .mi.signout:hover{background:var(--redbg)}

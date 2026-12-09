@@ -1,0 +1,11 @@
+# installed packages and the built pages (npm install / npm run build make them again)
+node_modules/
+client/dist/
+
+# settings with real passwords and keys stay on this computer (the example file is shared)
+.env
+.env.*
+!.env.example
+
+# logs
+*.log

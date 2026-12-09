@@ -1,0 +1,46 @@
+/* ===== Fixed screen (added, not in the mocks) =====
+   The app fills the window exactly, so the page itself never scrolls.
+   The nav, page heading and tiles keep their size; the one long part of each page
+   (a list, the dish cards, the report cards) takes the height that is left and scrolls inside. */
+
+/* the page is exactly the window tall, laid out top to bottom */
+.wrap{height:100vh;display:flex;flex-direction:column}
+.wrap > *{flex:none}
+
+/* thin, quiet scroll bars for the lists that scroll */
+.wrap *{scrollbar-width:thin;scrollbar-color:rgba(20,21,26,.2) transparent}
+
+/* ingredients + orders register, and every audit trail: the card fills the rest of the window
+   (each list is at least tall enough for its empty message) */
+.wrap > .register{flex:1 1 0;display:flex;flex-direction:column;margin-bottom:20px}
+.wrap > .register > *{flex:none}
+.wrap > .register > .tblwrap,
+.wrap > .register > .tl{flex:1 1 0;min-height:150px;overflow:auto}
+.wrap > .register > .tl{margin-right:-10px;padding-right:10px}
+
+/* suppliers: the open tab's card fills the rest, its table scrolls */
+.wrap > .panes{flex:1 1 0;display:flex;flex-direction:column;margin-bottom:20px}
+.wrap > .panes > .panel{flex:1 1 0;display:flex;flex-direction:column}
+.wrap > .panes > .panel > *{flex:none}
+.wrap > .panes > .panel > .tblwrap{flex:1 1 0;min-height:150px;overflow:auto}
+/* room for the summary bar at the bottom while it is showing */
+.wrap:has(.sumbar.on) > .panes{margin-bottom:90px}
+
+/* table headings stay at the top of a list while it scrolls */
+.wrap .tblwrap thead th{position:sticky;top:0;z-index:2;background:#fbfbfc}
+
+/* menu: the dish cards scroll under the search and filters */
+.wrap > .mgrid{flex:1 1 0;min-height:200px;overflow:auto;align-content:start;margin:4px -10px 0;padding:12px 10px 20px}
+
+/* dashboard + reports: the cards under the tiles scroll */
+.wrap > .grid.kpis{padding-bottom:0}
+.wrap > .grid:not(.kpis){flex:1 1 0;min-height:200px;overflow:auto;align-content:start;margin:2px -10px 0;padding:12px 10px 20px}
+.wrap > .grid.kpis + .grid{margin-top:4px}
+
+/* menu: dish cards fade out at the top and bottom edge instead of being cut by a hard line
+   (the fade sits in the empty padding, so nothing changes until you scroll; not used on the
+   dashboard + reports cards because a fade there turns off their frosted glass) */
+.wrap > .mgrid{-webkit-mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 20px),transparent)}
+
+/* profile: the cards under the heading scroll (the shadows keep room at the sides) */
+.wrap > .pgrid{flex:1 1 0;min-height:200px;overflow:auto;align-content:start;margin:0 -10px;padding:2px 10px 20px}
