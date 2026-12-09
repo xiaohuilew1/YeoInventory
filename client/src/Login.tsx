@@ -1,4 +1,4 @@
-// Sign in, register, company setup, staff join and forgot password.
+// Sign in, register, company setup, device enrolment, staff PIN sign in and forgot password.
 // Markup, CSS and copy follow design/login.html; every check and save goes to the API.
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, CSSProperties, FormEvent, ReactNode } from 'react';
@@ -6,33 +6,32 @@ import { api, User } from './api';
 import Carousel from './Carousel';
 import PhoneInput from './PhoneInput';
 import { googleCode } from './google';
-import { label, GENDER } from '../../shared/codes';
-import { nationalities } from '../../shared/countries';
-import { isMalaysian } from '../../shared/schemas';
 import {
-  Form, hasErrors, businessTypes, staffRoles, passwordRules,
-  checkSignin, checkRegister, checkCompany, checkCode, checkJoin, checkForgot, checkNewPassword,
+  Form, hasErrors, businessTypes, passwordRules,
+  checkSignin, checkRegister, checkCompany, checkCode, checkForgot, checkNewPassword,
 } from '../../shared/validate';
 import './login.css';
 
-type Step = 'auth' | 'reg' | 'otp' | 'votp' | 'company' | 'enroll' | 'forgot' | 'ccode' | 'join' | 'success';
+type Step = 'auth' | 'reg' | 'otp' | 'votp' | 'company' | 'enroll' | 'forgot' | 'ccode' | 'success';
 type Staff = { id: string; name: string; role: string }; // General_Staff: GS0001 …, role = Position
 type Device = { company: { name: string; code: string }; staff: Staff[] };
 
 const EMPTY_FORM: Form = {
-  siEmail: '', siPass: '', rgName: '', rgEmail: '', rgPass: '',
+  siEmail: '', siPass: '', rgName: '', rgEmail: '', rgPass: '', rgPass2: '',
   cpName: '', cpType: '', cpTypeNew: '', cpCountry: 'MY', cpPhone: '', cpAddr: '',
-  fgEmail: '', fgNew: '', ccode: '', jnName: '', jnRole: '', jnPin: '', jnPin2: '',
-  jnEmail: '', jnIc: '', jnGender: '', jnDob: '', jnNationality: 'MYS', jnCountry: 'MY', jnPhone: '',
+  fgEmail: '', fgNew: '', fgNew2: '', ccode: '',
 };
 const WRONG_CODE = 'That code didn’t match. Check the newest email and try again.';
 const CODE_EXPIRED = 'Code expired. Send a new code.';
 
 // every check together, so typing in a field can clear its error as soon as it is valid
 const allChecks = (f: Form) => ({
-  ...checkSignin(f), ...checkRegister(f), ...checkCompany(f), ...checkCode(f),
-  ...checkJoin(f), ...checkForgot(f), ...checkNewPassword(f),
+  ...checkSignin(f), ...checkRegister(f), ...checkCompany(f), ...checkCode(f), ...checkForgot(f), ...checkNewPassword(f),
 });
+
+// what the screen says about a passcode that was just sent: the API answers with devCode when this server has no
+// mail settings (so the code is shown here instead), or with an error when the email couldn't be sent
+const codeNote = (d: any) => (d?.devCode ? `Email isn’t set up on this server · your code is ${d.devCode}` : d?.error ?? '');
 
 // focus an element by CSS selector
 const focus = (sel: string) => document.querySelector<HTMLElement>(sel)?.focus();
@@ -82,13 +81,15 @@ export default function Login() {
   const [enrollOn, setEnrollOn] = useState(true);
   const [enrolled, setEnrolled] = useState(false);
   const [done, setDone] = useState({ title: '', sub: '' });
+  const [note, setNote] = useState('');                 // the passcode note (no mail server, or the send failed)
+  const [googleNote, setGoogleNote] = useState('');     // a Google sign-in or register problem
 
   // first load: entrance animation, leave if already signed in, load this device's staff, focus email
   useEffect(() => {
     document.documentElement.classList.add('anim');
     const t = setTimeout(() => document.documentElement.classList.remove('anim'), 2200);
     api('/me').then(r => { if (r.ok) location.replace('/dashboard'); });
-    loadDevice(localStorage.getItem('yeo-device-code'));
+    loadDevice();
     setTimeout(() => focus(remembered ? '#siPass' : '#siEmail'), 900);
     return () => clearTimeout(t);
   }, []);
@@ -182,6 +183,7 @@ export default function Login() {
     // 3 wrong passwords in a row lock the account (a business owner for 15 minutes)
     if (r.data.lock) { setSignLock(r.data.lock); setErrors({}); return shake('pane-signin'); }
     if (!r.ok) return fail('pane-signin', r.data.errors ?? {});
+    setNote(codeNote(r.data));
     go('otp', '#otpBoxes input');
   }
 
@@ -194,25 +196,33 @@ export default function Login() {
     setRemembered(u.email);
     setUser(u);
     setRegFlow(false);
-    setTimeout(openEnroll, 450);
+    setTimeout(() => afterSignIn(u), 450);
     return '';
   }
 
-  // "Continue with Google": Google's own popup, then the API finds the owner or Administrator linked to that account
-  async function googleSignIn() {
+  // "Continue with Google": Google's own popup, then the API finds the owner or Administrator linked to that account.
+  // On the register screen a Google account with no account yet goes on to the company details (no passcode needed).
+  async function googleSignIn(mode: 'signin' | 'register') {
     setSignLock('');
+    setGoogleNote('');
     setBusy('g');
     try {
-      const r = await api('/google', { code: await googleCode(), stay });
-      if (r.data.lock || !r.ok) { setSignLock(r.data.lock || r.data.error); shake('pane-signin'); }
-      else {
+      const r = await api('/google', { code: await googleCode(), stay, mode });
+      if (!r.ok) {
+        if (mode === 'register') { setGoogleNote(r.data.error); shake('pane-register'); }
+        else { setSignLock(r.data.lock || r.data.error); shake('pane-signin'); }
+      } else if (r.data.next === 'company') {
+        setRegFlow(true);
+        setF(p => ({ ...p, rgName: r.data.name }));
+        go('company', '#cpName');
+      } else {
         const u: User = r.data.user;
         setUser(u);
         setRegFlow(false);
-        setTimeout(openEnroll, 450);
+        setTimeout(() => afterSignIn(u), 450);
       }
     } catch (e: any) {
-      setSignLock(e.message);
+      if (mode === 'register') setGoogleNote(e.message); else setSignLock(e.message);
     }
     setBusy('');
   }
@@ -230,9 +240,10 @@ export default function Login() {
   // step 1: name, email, password
   async function register(e: FormEvent) {
     e.preventDefault();
-    const ok = await submit('rg', 'pane-register', checkRegister(f), '/register', { rgName: f.rgName, rgEmail: f.rgEmail, rgPass: f.rgPass });
+    const ok = await submit('rg', 'pane-register', checkRegister(f), '/register', { rgName: f.rgName, rgEmail: f.rgEmail, rgPass: f.rgPass, rgPass2: f.rgPass2 });
     if (ok) {
       setRegFlow(true);
+      setNote(codeNote(ok));
       go('votp', '#votpBoxes input');
     }
   }
@@ -258,6 +269,13 @@ export default function Login() {
 
   // ---------- device setup + success ----------
 
+  // after signing in: offer to enrol this device, unless it already is (to this company) or the offer was turned down here
+  function afterSignIn(u: User) {
+    const declined = localStorage.getItem('yeo-enrol-declined') === u.companyCode;
+    if (u.kind === 'GS' || declined || device?.company.code === u.companyCode) return finish(u);
+    openEnroll();
+  }
+
   // ask whether this device should let staff sign in with their PIN
   function openEnroll() {
     setEnrollOn(true);
@@ -265,70 +283,48 @@ export default function Login() {
     go('enroll');
   }
 
-  // save the choice: a shop device remembers the company code
-  function enrollContinue() {
+  // save the choice: an enrolled device keeps a cookie that names the company (the API signs it)
+  async function enrollContinue() {
     if (!user) return;
-    if (!enrollOn) return finish(user);
-    localStorage.setItem('yeo-device-code', user.companyCode);
-    loadDevice(user.companyCode);
+    if (!enrollOn) {
+      localStorage.setItem('yeo-enrol-declined', user.companyCode);
+      return finish(user);
+    }
+    localStorage.removeItem('yeo-enrol-declined');
+    setBusy('en');
+    const r = await api('/device/enrol', {});
+    setBusy('');
+    if (!r.ok) return finish(user);
+    await loadDevice();
     setEnrolled(true);
     setTimeout(() => finish(user), 1500);
   }
 
-  // last screen: "Your company is ready" after registering, "You're in" after signing in
+  // last screen: "Company account registered successfully" after registering, "You're in" after signing in
   function finish(u: User, isNew = regFlow) {
     setDone(isNew
-      ? { title: 'Your company is ready', sub: `${u.companyName} is set up, ${firstName(u.name)}. Your company code is ${u.companyCode} · staff devices use it to join.` }
-      : { title: 'You’re in', sub: `Welcome back, ${firstName(u.name)}.` });
+      ? { title: 'Company account registered successfully', sub: `${u.companyName} is set up, ${firstName(u.name)}. Your company code is ${u.companyCode} · staff devices use it to join.` }
+      : { title: 'You’re in', sub: u.kind === 'GS' ? `Welcome, ${firstName(u.name)}.` : `Welcome back, ${firstName(u.name)}.` });
     go('success');
   }
 
-  // ---------- staff: shop device, join, PIN ----------
+  // ---------- staff: shop device, PIN ----------
 
-  // load the company and staff list for this shop device
-  async function loadDevice(code: string | null) {
-    if (!code) return setDevice(null);
-    const r = await api('/staff?ccode=' + encodeURIComponent(code));
-    if (r.ok) setDevice(r.data);
-    else if (r.status === 404) {
-      localStorage.removeItem('yeo-device-code');
-      setDevice(null);
-    }
+  // the company and staff list of this shop device (the staff names show only on an enrolled device)
+  async function loadDevice() {
+    const r = await api('/device');
+    setDevice(r.ok && r.data.enrolled ? r.data : null);
   }
 
-  // staff type the company code: this device becomes a shop device for that company
+  // the company code enrols this device for that company
   async function enterCode() {
     const local = checkCode(f);
     if (hasErrors(local)) return setErrors(local);
-    const r = await api('/staff?ccode=' + encodeURIComponent(f.ccode.trim()));
+    const r = await api('/device', { ccode: f.ccode.trim() });
     if (!r.ok) return setErrors(r.data.errors ?? {});
-    localStorage.setItem('yeo-device-code', r.data.company.code);
     setDevice(r.data);
     chooseRole('staff');
     go('auth');
-  }
-
-  // open the join form for a new staff member
-  function openJoin() {
-    setF(p => ({ ...p, jnName: '', jnRole: '', jnPin: '', jnPin2: '', jnEmail: '', jnIc: '', jnGender: '', jnDob: '', jnNationality: 'MYS', jnCountry: 'MY', jnPhone: '' }));
-    go('join', '#jnName');
-  }
-
-  // create the staff account and sign in
-  async function join(e: FormEvent) {
-    e.preventDefault();
-    if (!device) return;
-    const body = {
-      ccode: device.company.code, jnName: f.jnName, jnRole: f.jnRole, jnPin: f.jnPin, jnPin2: f.jnPin2, jnEmail: f.jnEmail,
-      jnIc: f.jnIc, jnGender: f.jnGender, jnDob: f.jnDob, jnNationality: f.jnNationality, jnCountry: f.jnCountry, jnPhone: f.jnPhone,
-    };
-    const ok = await submit('jn', 'st-join', checkJoin(f), '/join', body);
-    if (ok) {
-      setUser(ok.user);
-      loadDevice(device.company.code);
-      setDone({ title: 'You’re in', sub: `Welcome, ${firstName(ok.user.name)}.` });
-      go('success');
-    }
   }
 
   // tap a staff profile to type their PIN
@@ -349,7 +345,7 @@ export default function Login() {
     if (next.length < 6) return;
 
     setBusy('pin');
-    const r = await api('/pin', { ccode: device.company.code, staffId: picked.id, pin: next });
+    const r = await api('/pin', { staffId: picked.id, pin: next });
     setBusy('');
     if (r.ok) {
       setUser(r.data.user);
@@ -359,6 +355,8 @@ export default function Login() {
     shake('pinArea');
     setLocked(!!r.data.locked);
     setPinMsg(r.data.locked ? '' : r.data.error || '');
+    // the profile was removed or deactivated, or the device lost its enrolment: refresh the list
+    if (r.status === 404 || r.status === 403) { setPicked(null); loadDevice(); }
   }
 
   // ---------- forgot password / PIN ----------
@@ -367,29 +365,38 @@ export default function Login() {
   function openForgot(staff: boolean) {
     setFgStaff(staff);
     setFgStage(1);
-    setF(p => ({ ...p, fgEmail: remembered ?? '', fgNew: '' }));
+    setF(p => ({ ...p, fgEmail: remembered ?? '', fgNew: '', fgNew2: '' }));
     setFgsFromPin(staff && !!picked);
     setFgsWho(staff ? picked : null);
     go('forgot', staff ? undefined : '#fgEmail');
   }
 
-  // step 1: the email to reset
+  // step 1: the email of the account: a 6 digit code is emailed to it
   async function sendReset(e: FormEvent) {
     e.preventDefault();
     const ok = await submit('fg', '', checkForgot(f), '/forgot', { fgEmail: f.fgEmail });
-    if (ok) setFgStage(2);
+    if (ok) {
+      setNote(codeNote(ok));
+      setFgStage(2);
+      setTimeout(() => focus('#fotpBoxes input'), 360);
+    }
   }
 
-  // step 2: "Set a new password" (stands in for the link in the email)
-  function toNewPassword() {
-    setFgStage(3);
-    setF(p => ({ ...p, fgNew: '' }));
-    setTimeout(() => focus('#fgNew'), 200);
+  // step 2: the code from the email opens the new password screen
+  async function verifyReset(code: string) {
+    const r = await api('/forgot/code', { code });
+    if (!r.ok) return r.data.error || WRONG_CODE;
+    setTimeout(() => {
+      setFgStage(3);
+      setF(p => ({ ...p, fgNew: '', fgNew2: '' }));
+      setTimeout(() => focus('#fgNew'), 200);
+    }, 450);
+    return '';
   }
 
-  // step 3: save the new password, then back to sign in
+  // step 3: save the new password (typed twice), then back to sign in
   async function saveNewPassword() {
-    const ok = await submit('fgs', '', checkNewPassword(f), '/reset', { fgNew: f.fgNew });
+    const ok = await submit('fgs', '', checkNewPassword(f), '/reset', { fgNew: f.fgNew, fgNew2: f.fgNew2 });
     if (ok) {
       setPwUpdated(true);
       chooseRole('owner');
@@ -445,7 +452,7 @@ export default function Login() {
                   <h2>Welcome back</h2>
                   <p className="sub">Sign in to your company's stockroom.</p>
                   <div className="notein ok" hidden={!pwUpdated}><OkCircleIcon /><span>Password updated. Sign in with your new password.</span></div>
-                  <button type="button" className="gbtn" disabled={busy === 'g'} onClick={googleSignIn}><span className="gmark">G</span><span>Continue with Google</span></button>
+                  <button type="button" className="gbtn" disabled={busy === 'g'} onClick={() => googleSignIn('signin')}><span className="gmark">G</span><span>Continue with Google</span></button>
                   <div className="ordiv"><span>or</span></div>
                   <form noValidate onSubmit={signIn}>
                     <Field id="siEmail" label="Email" error={errors.siEmail}>
@@ -507,10 +514,8 @@ export default function Login() {
                             <span className="pav">{s.name.charAt(0).toUpperCase()}</span><span className="pn">{s.name}</span><span className="pr">{s.role}</span>
                           </button>
                         ))}
-                        <button type="button" className="prof" onClick={openJoin}>
-                          <span className="pav">+</span><span className="pn">New staff</span><span className="pr">Join this team</span>
-                        </button>
                       </div>
+                      {!device.staff.length && !picked && <p className="helper">No staff yet · the business owner adds them on the Staff page.</p>}
                       {picked && (
                         <div id="pinArea">
                           <button type="button" className="backtop" onClick={() => setPicked(null)}><BackIcon /><span>Back</span></button>
@@ -531,7 +536,7 @@ export default function Login() {
                           </div>
                           <div className="pinmsg">{pinMsg}</div>
                           <div className="lockout" hidden={!locked}>
-                            <LockIcon /><span>Too many tries. Ask your business owner to reset your PIN.</span>
+                            <LockIcon /><span>Too many tries. Ask your business owner to unlock your account.</span>
                           </div>
                         </div>
                       )}
@@ -554,7 +559,8 @@ export default function Login() {
                 <h2>Create your account</h2>
                 <p className="sub">Start counting your stockroom in minutes.</p>
                 <form noValidate onSubmit={register}>
-                  <button type="button" className="gbtn"><span className="gmark">G</span><span>Continue with Google</span></button>
+                  <button type="button" className="gbtn" disabled={busy === 'g'} onClick={() => googleSignIn('register')}><span className="gmark">G</span><span>Continue with Google</span></button>
+                  <div className="lockout" hidden={!googleNote}><ErrIcon /><span>{googleNote}</span></div>
                   <div className="ordiv"><span>or</span></div>
                   <Field id="rgName" label="Your name" error={errors.rgName}>
                     <div className="fwrap"><input className="fld" type="text" placeholder="Full name" autoComplete="name" {...bind('rgName')} /></div>
@@ -565,6 +571,9 @@ export default function Login() {
                   <Field id="rgPass" label="Password" error={errors.rgPass}>
                     <Password id="rgPass" value={f.rgPass} onChange={v => change('rgPass', v)} autoComplete="new-password" caps />
                     <Rules value={f.rgPass} />
+                  </Field>
+                  <Field id="rgPass2" label="Confirm password" error={errors.rgPass2}>
+                    <Password id="rgPass2" value={f.rgPass2} onChange={v => change('rgPass2', v)} autoComplete="new-password" />
                   </Field>
                   <button type="submit" className="submit" disabled={busy === 'rg'}>{busy === 'rg' ? spin('…') : 'Create account'}</button>
                   <p className="legal">
@@ -586,7 +595,7 @@ export default function Login() {
                     <span className="sl">Enable staff sign-in on this device</span>
                     <button type="button" className="switch" role="switch" aria-checked={enrollOn} onClick={() => setEnrollOn(!enrollOn)}><i></i></button>
                   </div>
-                  <button type="button" className="submit" style={{ marginTop: 0 }} onClick={enrollContinue}>Continue</button>
+                  <button type="button" className="submit" style={{ marginTop: 0 }} disabled={busy === 'en'} onClick={enrollContinue}>{busy === 'en' ? spin('Continue') : 'Continue'}</button>
                 </div>
                 <div hidden={!enrolled} className="okwrap" style={{ padding: '10px 0 4px' }}>
                   <div className="okring"><TickIcon size={26} /></div>
@@ -600,7 +609,8 @@ export default function Login() {
               <button type="button" className="backtop" onClick={() => go('auth')}><BackIcon /><span>Back to sign in</span></button>
               <h2>Check your email</h2>
               <p className="sub"><span>We sent a 6 digit code to</span> <b className="num">{mask(f.siEmail)}</b><span>. It expires in 5 minutes.</span></p>
-              <CodeBoxes id="otpBoxes" active={step === 'otp'} verify={verifySignin} />
+              <CodeNote text={note} />
+              <CodeBoxes id="otpBoxes" active={step === 'otp'} verify={verifySignin} onSent={d => setNote(codeNote(d))} />
             </div>
 
             {/* ===== register code ===== */}
@@ -608,7 +618,8 @@ export default function Login() {
               <button type="button" className="backtop" onClick={() => go('reg')}><BackIcon /><span>Back</span></button>
               <h2>Confirm your email</h2>
               <p className="sub"><span>We sent a 6 digit code to</span> <b className="num">{mask(f.rgEmail)}</b><span>. It expires in 5 minutes.</span></p>
-              <CodeBoxes id="votpBoxes" active={step === 'votp'} verify={verifyRegister} />
+              <CodeNote text={note} />
+              <CodeBoxes id="votpBoxes" active={step === 'votp'} verify={verifyRegister} onSent={d => setNote(codeNote(d))} />
             </div>
 
             {/* ===== company setup ===== */}
@@ -646,21 +657,22 @@ export default function Login() {
                 <button type="button" className="backtop" onClick={() => go('auth')}><BackIcon /><span>Back to sign in</span></button>
                 <div hidden={fgStage !== 1}>
                   <h2>Reset your password</h2>
-                  <p className="sub">Tell us your email and we’ll send you a link to set a new one.</p>
+                  <p className="sub">Tell us your email and we’ll send you a 6 digit code to set a new one.</p>
                   <form noValidate onSubmit={sendReset}>
                     <Field id="fgEmail" label="Email" error={errors.fgEmail}>
                       <div className="fwrap"><input className="fld" type="email" placeholder="name@company.com" autoComplete="email" {...bind('fgEmail')} /></div>
                     </Field>
-                    <button type="submit" className="submit" disabled={busy === 'fg'}>{busy === 'fg' ? spin('…') : 'Email me a reset link'}</button>
+                    <button type="submit" className="submit" disabled={busy === 'fg'}>{busy === 'fg' ? spin('…') : 'Send code'}</button>
                   </form>
                 </div>
                 <div hidden={fgStage !== 2}>
                   <div className="bigmail"><MailIcon /></div>
                   <h2 style={{ textAlign: 'center' }}>Check your email</h2>
                   <p className="sub" style={{ textAlign: 'center' }}>
-                    <span>We sent a link to</span> <b className="num">{f.fgEmail.trim()}</b><span> to set a new password. The link expires in 15 minutes.</span>
+                    <span>We sent a 6 digit code to</span> <b className="num">{mask(f.fgEmail)}</b><span>. It expires in 5 minutes.</span>
                   </p>
-                  <button type="button" className="submit" onClick={toNewPassword}>Set a new password</button>
+                  <CodeNote text={note} />
+                  <CodeBoxes id="fotpBoxes" active={step === 'forgot' && fgStage === 2} verify={verifyReset} onSent={d => setNote(codeNote(d))} />
                 </div>
                 <div hidden={fgStage !== 3}>
                   <h2>Set a new password</h2>
@@ -668,6 +680,9 @@ export default function Login() {
                   <Field id="fgNew" label="New password" error={errors.fgNew}>
                     <Password id="fgNew" value={f.fgNew} onChange={v => change('fgNew', v)} autoComplete="new-password" />
                     <Rules value={f.fgNew} />
+                  </Field>
+                  <Field id="fgNew2" label="Confirm new password" error={errors.fgNew2}>
+                    <Password id="fgNew2" value={f.fgNew2} onChange={v => change('fgNew2', v)} autoComplete="new-password" />
                   </Field>
                   <button type="button" className="submit" disabled={busy === 'fgs'} onClick={saveNewPassword}>{busy === 'fgs' ? spin('…') : 'Save new password'}</button>
                 </div>
@@ -687,7 +702,7 @@ export default function Login() {
                 </div>
                 <div hidden={!fgsWho}>
                   <h2>Ask your business owner</h2>
-                  <p className="sub">Only the business owner or an administrator can reset {fgsWho ? fgsWho.name + '’s' : 'a'} PIN. It takes under a minute.</p>
+                  <p className="sub">Only the business owner can reset {fgsWho ? fgsWho.name + '’s' : 'a'} PIN. It takes under a minute.</p>
                   <button type="button" className="outbtn" onClick={() => { chooseRole('owner'); go('auth', '#siEmail'); }}>Business owner here? Reset it now</button>
                 </div>
               </div>
@@ -706,70 +721,6 @@ export default function Login() {
               </Field>
               <button type="button" className="submit" onClick={enterCode}>Continue</button>
               <p className="fhint" style={{ marginTop: 16 }}>No code? Ask your business owner.</p>
-            </div>
-
-            {/* ===== staff join ===== */}
-            <div {...stepProps('join')}>
-              <button type="button" className="backtop" onClick={() => go('auth')}><BackIcon /><span>Back</span></button>
-              <h2>Join {device?.company.name}</h2>
-              <p className="sub">Create your staff profile. You’ll sign in on this device with a 6 digit PIN.</p>
-              <form noValidate onSubmit={join}>
-                {/* the details General_Staff keeps (temporary layout until the Staff screen design arrives) */}
-                <Field id="jnName" label="Your name" error={errors.jnName}>
-                  <div className="fwrap"><input className="fld" type="text" placeholder="Full name" maxLength={100} autoComplete="name" {...bind('jnName')} /></div>
-                </Field>
-                <div className="jgrid">
-                  <Field id="jnEmail" label="Email" error={errors.jnEmail}>
-                    <div className="fwrap"><input className="fld" type="email" placeholder="name@email.com" maxLength={254} autoComplete="email" {...bind('jnEmail')} /></div>
-                  </Field>
-                  <Field id="jnRole" label="Position" error={errors.jnRole}>
-                    <select className="fld" {...bind('jnRole')}>
-                      <option value="" disabled hidden>Select your position</option>
-                      {staffRoles.map(r => <option key={r}>{r}</option>)}
-                    </select>
-                  </Field>
-                  {/* nationality first: Malaysia asks for an IC number, any other country for a passport number */}
-                  <Field id="jnNationality" label="Nationality" error={errors.jnNationality}>
-                    <select className="fld" {...bind('jnNationality')}>
-                      {nationalities.map(n => <option key={n.code} value={n.code}>{n.name}</option>)}
-                    </select>
-                  </Field>
-                  {isMalaysian(f.jnNationality) ? (
-                    <Field id="jnIc" label="IC number" error={errors.jnIc}>
-                      <div className="fwrap"><input className="fld" type="text" inputMode="numeric" maxLength={12} placeholder="12 digits, no dashes" autoComplete="off" {...bind('jnIc')}
-                        onChange={e => change('jnIc', e.target.value.replace(/[\s-]/g, ''))} /></div>
-                    </Field>
-                  ) : (
-                    <Field id="jnIc" label="Passport number" error={errors.jnIc}>
-                      <div className="fwrap"><input className="fld" type="text" maxLength={20} placeholder="e.g. A12345678" autoComplete="off" {...bind('jnIc')}
-                        onChange={e => change('jnIc', e.target.value.replace(/[\s-]/g, '').toUpperCase())} /></div>
-                    </Field>
-                  )}
-                  <Field id="jnDob" label="Date of birth" error={errors.jnDob}>
-                    <div className="fwrap"><input className="fld" type="date" {...bind('jnDob')} /></div>
-                  </Field>
-                  <Field id="jnGender" label="Gender" error={errors.jnGender}>
-                    <select className="fld" {...bind('jnGender')}>
-                      <option value="" disabled hidden>Select</option>
-                      {Object.keys(GENDER).map(g => <option key={g} value={g}>{label(GENDER, g)}</option>)}
-                    </select>
-                  </Field>
-                </div>
-                <Field id="jnPhone" label="Phone" error={errors.jnPhone}>
-                  <PhoneInput id="jnPhone" iso={f.jnCountry} phone={f.jnPhone} onIso={v => change('jnCountry', v)} onPhone={v => change('jnPhone', v)} />
-                </Field>
-                <div className="jgrid">
-                  <Field id="jnPin" label="6 digit PIN" error={errors.jnPin}>
-                    <div className="fwrap"><input className="fld" type="password" inputMode="numeric" maxLength={6} autoComplete="off" {...bind('jnPin')}
-                      onChange={e => change('jnPin', e.target.value.replace(/\D/g, ''))} /></div>
-                  </Field>
-                  <Field id="jnPin2" label="Confirm PIN" error={errors.jnPin2}>
-                    <div className="fwrap"><input className="fld" type="password" inputMode="numeric" maxLength={6} autoComplete="off" {...bind('jnPin2')}
-                      onChange={e => change('jnPin2', e.target.value.replace(/\D/g, ''))} /></div>
-                  </Field>
-                </div>
-                <button type="submit" className="submit" disabled={busy === 'jn'}>{busy === 'jn' ? spin('…') : 'Join team'}</button>
-              </form>
             </div>
 
             {/* ===== success ===== */}
@@ -844,14 +795,19 @@ function Rules({ value }: { value: string }) {
   );
 }
 
-// six boxes for the 6 digit code, with the 30 second resend wait and 5 minute expiry
-function CodeBoxes({ id, active, verify }: { id: string; active: boolean; verify: (code: string) => Promise<string> }) {
+// the line under "Check your email" when the code couldn't be emailed (or this server shows it instead)
+function CodeNote({ text }: { text: string }) {
+  return text ? <p className="fhint" style={{ margin: '-6px 0 12px' }}>{text}</p> : null;
+}
+
+// six boxes for the 6 digit code, with the 60 second resend wait and 5 minute expiry
+function CodeBoxes({ id, active, verify, onSent }: { id: string; active: boolean; verify: (code: string) => Promise<string>; onSent: (reply: any) => void }) {
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
   const [msg, setMsg] = useState({ text: '', ok: false });
   const [bad, setBad] = useState(false);
   const [expired, setExpired] = useState(false);
-  const [left, setLeft] = useState(30);
+  const [left, setLeft] = useState(60);
   const [round, setRound] = useState(0); // goes up each time a new code is sent
 
   // clear the message each time the screen opens
@@ -863,7 +819,7 @@ function CodeBoxes({ id, active, verify }: { id: string; active: boolean; verify
     setDigits(['', '', '', '', '', '']);
     setBad(false);
     setExpired(false);
-    setLeft(30);
+    setLeft(60);
     const tick = setInterval(() => setLeft(s => Math.max(0, s - 1)), 1000);
     const expire = setTimeout(() => { setExpired(true); setMsg({ text: CODE_EXPIRED, ok: false }); }, 5 * 60 * 1000);
     return () => { clearInterval(tick); clearTimeout(expire); };
@@ -905,10 +861,12 @@ function CodeBoxes({ id, active, verify }: { id: string; active: boolean; verify
     setTimeout(() => { setDigits(['', '', '', '', '', '']); boxes.current[0]?.focus(); }, 350);
   }
 
-  // "Send a new code": restart the timers on the server and here
+  // "Send a new code": a new code is emailed (the older one stops working) and the timers restart
   async function resend() {
     if (left > 0) return;
-    await api('/code/resend', {});
+    const r = await api('/code/resend', {});
+    if (!r.ok) return setMsg({ text: r.data.error || 'Try again in a moment.', ok: false });
+    onSent(r.data);
     setRound(r => r + 1);
     setMsg({ text: 'New code sent', ok: true });
     setTimeout(() => setMsg(m => (m.text === 'New code sent' ? { text: '', ok: false } : m)), 1800);

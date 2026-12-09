@@ -1,5 +1,6 @@
 // Staff accounts (Administrator and General_Staff): the add / edit check used by both the Staff page and the API.
-// Column rules come from the two table schemas (schemas.ts); messages and their order follow design/staff.html.
+// Column rules come from the two table schemas (schemas.ts). An administrator signs in with an email and a
+// password (or Google); general staff have no email and sign in with a 6 digit PIN on an enrolled device.
 import { Form, Errors, passwordRules } from './validate';
 import { Administrator, General_Staff, columnErrors, phonePattern, idTypeOf } from './schemas';
 import { countryOf } from './countries';
@@ -8,8 +9,11 @@ import { POSITIONS } from './codes';
 // read a field as trimmed text (missing fields count as empty)
 const get = (f: Form, key: string) => (f[key] ?? '').trim();
 
-// the position saved for general staff: Cashier, Kitchen, or the name typed under Others
-export const positionOf = (f: Form) => (get(f, 'sPos') === 'oth' ? get(f, 'sPosOth') : get(f, 'sPos') === 'cash' ? 'Cashier' : get(f, 'sPos') === 'kit' ? 'Kitchen' : '');
+// the positions offered for general staff (Others lets the business owner type a new one)
+export const positions = POSITIONS;
+
+// the position saved for general staff: one from the list, or the name typed under Others
+export const positionOf = (f: Form) => (get(f, 'sPos') === 'oth' ? get(f, 'sPosOth') : get(f, 'sPos'));
 
 // the phone as saved: + calling code + the number without its leading 0s (MY + 0123456789 → +60123456789)
 export const staffPhone = (f: Form) => {
@@ -30,9 +34,13 @@ export function asks(f: Form, mode: { editing: boolean; resetting: boolean; wasG
   };
 }
 
-// what the check needs to know about the rest of the team (everyone except the account being edited)
-// (an IC or passport number is unique together with its nationality)
-export type StaffContext = { team: { email: string; phone: string; idNo: string; nat: string }[] };
+// what the check needs to know about everyone else (not the account being edited):
+//   emails: every email that signs in (business owners and administrators of every company), with whether it is
+//           on this team; team: this company's phone numbers and IC / passport numbers with their nationality
+export type StaffContext = {
+  emails: { email: string; mine: boolean }[];
+  team: { phone: string; idNo: string; nat: string }[];
+};
 
 // add / edit a staff account · the 7 checks: format, existence, null, data type, size, limit, range
 export function checkStaff(f: Form, mode: { editing: boolean; resetting: boolean; wasGoogle?: boolean }, ctx: StaffContext) {
@@ -40,10 +48,10 @@ export function checkStaff(f: Form, mode: { editing: boolean; resetting: boolean
   const kind = get(f, 'sRole');
   if (kind !== 'adm' && kind !== 'gs') e.fRole = 'Choose an account type';
 
-  // position (general staff): Cashier, Kitchen, or a new name under Others
+  // position (general staff): one from the list, or a new name under Others
   if (kind === 'gs') {
     const pos = get(f, 'sPos'), other = get(f, 'sPosOth');
-    if (!['cash', 'kit', 'oth'].includes(pos)) e.fPos = 'Choose a position';
+    if (pos !== 'oth' && !POSITIONS.includes(pos)) e.fPos = 'Choose a position';
     else if (pos === 'oth' && !other) e.fPos = 'Type the position name';
     else if (pos === 'oth' && POSITIONS.some(p => p.toLowerCase() === other.toLowerCase())) e.fPos = 'That position is already in the list · pick it above';
     else {
@@ -55,14 +63,18 @@ export function checkStaff(f: Form, mode: { editing: boolean; resetting: boolean
   // the person's details, checked by the table's schema (both staff tables share these rules)
   const schema = kind === 'adm' ? Administrator : General_Staff;
   const cols = columnErrors(schema, {
-    [kind === 'adm' ? 'Admin_Name' : 'Staff_Name']: get(f, 'sName'), Email: get(f, 'sEmail'),
-    ID_Type: idTypeOf(get(f, 'sNat')), ID_No: get(f, 'sIc').toUpperCase(), Nationality: get(f, 'sNat'), Date_Of_Birth: get(f, 'sDob'), Gender: get(f, 'sGender'),
+    [kind === 'adm' ? 'Admin_Name' : 'Staff_Name']: get(f, 'sName'), ...(kind === 'adm' ? { Email: get(f, 'sEmail') } : {}),
+    ID_No: get(f, 'sIc').toUpperCase(), Nationality: get(f, 'sNat'), Date_Of_Birth: get(f, 'sDob'), Gender: get(f, 'sGender'),
   });
   const name = cols.Admin_Name ?? cols.Staff_Name;
   if (name) e.fName = name;
-  const email = get(f, 'sEmail').toLowerCase();
-  if (cols.Email) e.fEmail = cols.Email;
-  else if (ctx.team.some(x => x.email.toLowerCase() === email)) e.fEmail = 'This email is already on your team';
+
+  // email (administrators only): an email signs in, so it can belong to one account only
+  if (kind === 'adm') {
+    const email = get(f, 'sEmail').toLowerCase(), other = ctx.emails.find(x => x.email.toLowerCase() === email);
+    if (cols.Email) e.fEmail = cols.Email;
+    else if (other) e.fEmail = other.mine ? 'This email is already on your team' : 'This email already belongs to another account';
+  }
 
   // mobile phone: a country, digits only, 8 to 16 characters with the code (E.164: + and 7 to 15 digits), not already used
   const c = countryOf(get(f, 'sCountry')), num = get(f, 'sPhoneNum'), full = staffPhone(f);
@@ -81,7 +93,7 @@ export function checkStaff(f: Form, mode: { editing: boolean; resetting: boolean
   if (cols.Gender) e.fGender = cols.Gender;
   if (cols.Nationality) e.fNat = cols.Nationality;
 
-  // the temporary PIN (exactly 6 digits, not too easy) or password (8 to 72, upper, lower, number, symbol)
+  // the PIN (exactly 6 digits, not too easy) or the temporary password (8 to 72, upper, lower, number, symbol)
   const want = asks(f, mode);
   const pin = f.sPin ?? '', pw = f.sPw ?? '';
   if (want.pin) {
@@ -99,5 +111,5 @@ export function checkStaff(f: Form, mode: { editing: boolean; resetting: boolean
   return e;
 }
 
-// the role shown in the table: Administrator, Cashier, Kitchen, or the position typed under Others
+// the role shown in the table: Business owner, Administrator, or the general staff's position
 export const roleName = (kind: string, position: string) => (kind === 'own' ? 'Business owner' : kind === 'adm' ? 'Administrator' : position);

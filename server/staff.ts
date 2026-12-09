@@ -5,15 +5,18 @@ import bcrypt from 'bcryptjs';
 import { db, transaction, logAudit, nextId, changes, Person, ID } from './db';
 import { readForm, hasErrors, Form } from '../shared/validate';
 import { checkStaff, positionOf, staffPhone } from '../shared/staff';
-import { Administrator, General_Staff, columnErrors, idTypeOf } from '../shared/schemas';
-import { ACCOUNT_STATUS, SIGN_IN_METHOD, oneOf } from '../shared/codes';
+import { Administrator, General_Staff, columnErrors } from '../shared/schemas';
+import { ACCOUNT_STATUS, SIGN_IN_METHOD, POSITIONS, oneOf } from '../shared/codes';
 import { auditRoute } from './audit';
 import { googleAccount } from './google';
+import { only } from './roles';
 
 const router = Router();
 
 // only the business owner manages staff
-router.use((req, res, next) => (res.locals.user.kind === 'BO' ? next() : res.status(403).json({ error: 'Only the business owner can manage staff.' })));
+router.use(only('BO'));
+
+const first = (name: string) => String(name).trim().split(' ')[0];
 
 // the two tables: which one an id belongs to, its id and name columns
 const TABLE = {
@@ -39,28 +42,30 @@ async function recordsOf(id: string) {
   return Number(r.n);
 }
 
-// what the add / edit check needs: everyone else's email and IC / passport number with its nationality
-// (unique across all accounts), and the phone numbers already on this team (an Administrator's email can't be an owner's either)
-async function teamContext(companyId: string, exceptId: string, kind: string) {
-  const [rows] = await db.query<any[]>(
-    `SELECT Administrator_ID AS id, Email AS email, ID_No AS idNo, Nationality AS nat, Phone_No AS phone, Business_Owner_ID AS shop FROM Administrator
-     UNION ALL SELECT General_Staff_ID, Email, ID_No, Nationality, Phone_No, Business_Owner_ID FROM General_Staff`);
-  const [owners] = kind === 'adm' ? await db.query<any[]>('SELECT Email AS email FROM Business_Owner') : [[]];
+// what the add / edit check needs about everyone else: every email that signs in (business owners and
+// administrators of every company, as an email belongs to one account), and this team's phone numbers and
+// IC / passport numbers with their nationality (unique inside the company)
+async function teamContext(companyId: string, exceptId: string) {
+  const [emails] = await db.query<any[]>(
+    `SELECT Business_Owner_ID AS id, Email AS email, Business_Owner_ID AS shop FROM Business_Owner
+     UNION ALL SELECT Administrator_ID, Email, Business_Owner_ID FROM Administrator`);
+  const [team] = await db.query<any[]>(
+    `SELECT Administrator_ID AS id, ID_No AS idNo, Nationality AS nat, Phone_No AS phone FROM Administrator WHERE Business_Owner_ID = ?
+     UNION ALL SELECT General_Staff_ID, ID_No, Nationality, Phone_No FROM General_Staff WHERE Business_Owner_ID = ?`, [companyId, companyId]);
   return {
-    team: [
-      ...rows.filter(r => r.id !== exceptId).map(r => ({ email: r.email, idNo: r.idNo, nat: r.nat, phone: r.shop === companyId ? r.phone : '' })),
-      ...(owners as any[]).map(o => ({ email: o.email, idNo: '', nat: '', phone: '' })),
-    ],
+    emails: emails.filter(r => r.id !== exceptId).map(r => ({ email: r.email, mine: r.shop === companyId })),
+    team: team.filter(r => r.id !== exceptId).map(r => ({ idNo: r.idNo, nat: r.nat, phone: r.phone })),
   };
 }
 
-// the person's columns as the form fills them in (the nationality's alpha-3 code decides ID_Type: MYS gives an IC)
+// the person's columns as the form fills them in (the nationality decides whether ID_No is an IC or a passport number)
 function columnsOf(f: Form, kind: 'adm' | 'gs') {
   const common = {
-    Email: f.sEmail.trim().toLowerCase(), ID_Type: idTypeOf(f.sNat), ID_No: f.sIc.trim().toUpperCase(), Gender: f.sGender,
-    Date_Of_Birth: f.sDob.trim(), Nationality: f.sNat.trim(), Phone_No: staffPhone(f),
+    ID_No: f.sIc.trim().toUpperCase(), Gender: f.sGender, Date_Of_Birth: f.sDob.trim(), Nationality: f.sNat.trim(), Phone_No: staffPhone(f),
   };
-  return kind === 'adm' ? { Admin_Name: f.sName.trim(), ...common } : { Staff_Name: f.sName.trim(), ...common, Position: positionOf(f) };
+  return kind === 'adm'
+    ? { Admin_Name: f.sName.trim(), Email: (f.sEmail ?? '').trim().toLowerCase(), ...common }
+    : { Staff_Name: f.sName.trim(), ...common, Position: positionOf(f) };
 }
 
 // a Google account linked on this page for this email (the owner signed in with it in Google's popup)
@@ -76,7 +81,7 @@ function mustPass(schema: typeof Administrator | typeof General_Staff, row: Reco
 }
 
 // what the audit trail keeps of a row: everything except the hashes and the Google id
-const shown = ({ Password_Hash, PIN_Hash, Google_ID, ...rest }: Record<string, unknown>) => rest;
+const shown = ({ Password, PIN, Google_ID, ...rest }: Record<string, unknown>) => rest;
 
 // ---------- the register ----------
 
@@ -88,11 +93,11 @@ router.get('/', async (req, res) => {
             Failed_Attempts AS fails, Created_Date AS added, Company_Code AS code FROM Business_Owner WHERE Business_Owner_ID = ?`, [companyId]);
   const [admins] = await db.query<any[]>(
     `SELECT Administrator_ID AS id, 'adm' AS kind, Sign_In_Method AS method, Admin_Name AS name, Email AS email, Phone_No AS phone,
-            ID_Type AS idType, ID_No AS idNo, Gender AS gender, Date_Of_Birth AS dob, Nationality AS nat, Status AS st, Failed_Attempts AS fails,
+            ID_No AS idNo, Gender AS gender, Date_Of_Birth AS dob, Nationality AS nat, Status AS st, Failed_Attempts AS fails,
             Created_Date AS added FROM Administrator WHERE Business_Owner_ID = ?`, [companyId]);
   const [general] = await db.query<any[]>(
-    `SELECT General_Staff_ID AS id, 'gs' AS kind, Position AS position, Staff_Name AS name, Email AS email, Phone_No AS phone,
-            ID_Type AS idType, ID_No AS idNo, Gender AS gender, Date_Of_Birth AS dob, Nationality AS nat, Status AS st, Failed_Attempts AS fails,
+    `SELECT General_Staff_ID AS id, 'gs' AS kind, Position AS position, Staff_Name AS name, NULL AS email, Phone_No AS phone,
+            ID_No AS idNo, Gender AS gender, Date_Of_Birth AS dob, Nationality AS nat, Status AS st, Failed_Attempts AS fails,
             Created_Date AS added FROM General_Staff WHERE Business_Owner_ID = ?`, [companyId]);
 
   // records and the latest one per person (audit trail lines and stock moves)
@@ -117,7 +122,7 @@ router.get('/', async (req, res) => {
   const people = [owner, ...admins, ...general].map(p => {
     const a = acts.find(x => x.who === p.id);
     const last = [a?.last, signedIn.has(p.id) ? stamp(signedIn.get(p.id)!) : null].filter(Boolean).sort().pop() ?? null;
-    const pos = p.position === 'Cashier' ? 'cash' : p.position === 'Kitchen' ? 'kit' : p.position ? 'oth' : undefined;
+    const pos = !p.position ? undefined : POSITIONS.includes(p.position) ? p.position : 'oth';
     return { ...p, pos, posName: pos === 'oth' ? p.position : '', logs: Number(a?.n ?? 0), last, you: p.kind === 'own' };
   });
   res.json({ people, companyCode: owner.code });
@@ -144,7 +149,7 @@ router.post('/', async (req, res) => {
   const user: Person = res.locals.user;
   const f = readForm(req.body);
   const kind = f.sRole === 'adm' || f.sRole === 'gs' ? f.sRole : null;
-  const errors = checkStaff(f, { editing: false, resetting: false }, await teamContext(user.company_id, '', f.sRole));
+  const errors = checkStaff(f, { editing: false, resetting: false }, await teamContext(user.company_id, ''));
   // an Administrator signs in with a password, or with the Google account linked on this page (never an empty Google_ID)
   if (kind === 'adm' && !oneOf(SIGN_IN_METHOD, f.sMethod)) errors.fMethod = 'Choose a sign-in method';
   const google = kind === 'adm' && f.sMethod === 'Google' ? linkedGoogle(req, f.sEmail) : null;
@@ -156,8 +161,8 @@ router.post('/', async (req, res) => {
     const row: Record<string, unknown> = {
       [t.key]: await nextId(conn, t.table, t.key, t.prefix, 4), ...columnsOf(f, kind),
       ...(kind === 'adm'
-        ? { Sign_In_Method: f.sMethod, Password_Hash: f.sMethod === 'Password' ? await bcrypt.hash(f.sPw, 10) : null, Google_ID: google?.googleId ?? null }
-        : { PIN_Hash: await bcrypt.hash(f.sPin, 10) }),
+        ? { Sign_In_Method: f.sMethod, Password: f.sMethod === 'Password' ? await bcrypt.hash(f.sPw, 10) : null, Google_ID: google?.googleId ?? null }
+        : { PIN: await bcrypt.hash(f.sPin, 10) }),
       Failed_Attempts: 0, Status: 'Active', Business_Owner_ID: user.company_id,
     };
     mustPass(t.schema, row);
@@ -166,7 +171,10 @@ router.post('/', async (req, res) => {
     return String(row[t.key]);
   });
   delete req.session.googleLink;
-  res.json({ id });
+  const role = kind === 'adm' ? 'Administrator' : positionOf(f);
+  res.json({ id, message: `${first(f.sName)} added as ${role} · ${id}`,
+    line: kind === 'adm' ? (f.sMethod === 'Google' ? 'They sign in with Continue with Google.' : 'They sign in with their email and the temporary password.')
+      : 'They sign in on an enrolled shop device: tap their name, then enter the PIN.' });
 });
 
 // ---------- edit ----------
@@ -182,7 +190,7 @@ router.put('/:id', async (req, res) => {
   const resetting = f.sReset === '1';
   const method = kind === 'adm' ? f.sMethod : '';
   const wasGoogle = kind === 'adm' && old.Sign_In_Method === 'Google' && method === 'Password';
-  const errors = checkStaff(f, { editing: true, resetting, wasGoogle }, await teamContext(user.company_id, old[t.key], kind));
+  const errors = checkStaff(f, { editing: true, resetting, wasGoogle }, await teamContext(user.company_id, old[t.key]));
   if (!oneOf(ACCOUNT_STATUS, f.sStatus)) errors.fStatus = 'Choose a status';
   if (kind === 'adm' && !oneOf(SIGN_IN_METHOD, method)) errors.fMethod = 'Choose a sign-in method';
   // switching to Google needs a freshly linked Google account
@@ -196,41 +204,50 @@ router.put('/:id', async (req, res) => {
   const secret: Record<string, unknown> = {};
   if (kind === 'adm') {
     next.Sign_In_Method = method;
-    if (google) Object.assign(secret, { Google_ID: google.googleId, Password_Hash: null });
-    if (method === 'Password' && (resetting || wasGoogle)) Object.assign(secret, { Password_Hash: await bcrypt.hash(f.sPw, 10), Google_ID: null });
-  } else if (resetting) secret.PIN_Hash = await bcrypt.hash(f.sPin, 10);
+    if (google) Object.assign(secret, { Google_ID: google.googleId, Password: null });
+    if (method === 'Password' && (resetting || wasGoogle)) Object.assign(secret, { Password: await bcrypt.hash(f.sPw, 10), Google_ID: null });
+  } else if (resetting) secret.PIN = await bcrypt.hash(f.sPin, 10);
   mustPass(t.schema, { ...old, ...next, ...secret });
 
   await transaction(async conn => {
     await conn.query(`UPDATE ${t.table} SET ? WHERE ${t.key} = ?`, [{ ...next, ...secret }, old[t.key]]);
     // the audit line lists what changed; a reset secret only says it was reset
     const diff = changes(old, next) ?? { old: {}, new: {} };
-    if (secret.PIN_Hash) { diff.old.PIN_Hash = '••••'; diff.new.PIN_Hash = 'reset'; }
-    if (secret.Password_Hash && method === 'Password') { diff.old.Password_Hash = '••••'; diff.new.Password_Hash = 'reset'; }
+    if (secret.PIN) { diff.old.PIN = '••••'; diff.new.PIN = 'reset'; }
+    if (secret.Password && method === 'Password') { diff.old.Password = '••••'; diff.new.Password = 'reset'; }
     delete diff.new.Failed_Attempts;
     if (Object.keys(diff.new).length) await logAudit(conn, user, 'Update', t.table, old[t.key], diff.old, diff.new);
   });
   delete req.session.googleLink;
-  res.json({ ok: true });
+  res.json({ ok: true, message: resetting && kind === 'gs' ? `PIN reset · ${first(old.Staff_Name)} signs in with the new PIN` : 'Changes saved' });
 });
 
 // ---------- deactivate · reactivate · delete ----------
 
 // set an account's status (Deactivated, or Active again with the failed tries cleared), with its audit line
-async function setStatus(req: any, res: any, status: 'Active' | 'Deactivated') {
+async function setStatus(req: any, res: any, status: 'Active' | 'Deactivated', from: string[], message: (name: string) => string) {
   const user: Person = res.locals.user;
   const found = await findStaff(user.company_id, req.params.id);
   if (!found) return res.status(404).json({ error: 'That account no longer exists.' });
   const { t, row } = found;
-  if (row.Status === status) return res.json({ ok: true });
+  const name = first(row[t.name]);
+  if (!from.includes(row.Status)) return res.json({ ok: true, message: message(name) });
   await transaction(async conn => {
     await conn.query(`UPDATE ${t.table} SET Status = ?, Failed_Attempts = IF(? = 'Active', 0, Failed_Attempts) WHERE ${t.key} = ?`, [status, status, row[t.key]]);
-    await logAudit(conn, user, 'Update', t.table, row[t.key], { Status: row.Status }, { Status: status });
+    await logAudit(conn, user, 'Update', t.table, row[t.key], { Status: row.Status, Failed_Attempts: row.Failed_Attempts }, { Status: status, ...(status === 'Active' ? { Failed_Attempts: 0 } : {}) });
   });
-  res.json({ ok: true });
+  // a deactivated account is signed out everywhere at once
+  if (status === 'Deactivated') {
+    const [sessions] = await db.query<any[]>('SELECT session_id AS sid, data FROM sessions');
+    const theirs = sessions.filter(s => { try { return JSON.parse(s.data).who?.id === row[t.key]; } catch { return false; } }).map(s => s.sid);
+    if (theirs.length) await db.query('DELETE FROM sessions WHERE session_id IN (?)', [theirs]);
+  }
+  res.json({ ok: true, message: message(name) });
 }
-router.post('/:id/deactivate', (req, res) => setStatus(req, res, 'Deactivated'));
-router.post('/:id/reactivate', (req, res) => setStatus(req, res, 'Active'));
+router.post('/:id/deactivate', (req, res) => setStatus(req, res, 'Deactivated', ['Active', 'Locked'], n => `${n}’s account deactivated`));
+router.post('/:id/reactivate', (req, res) => setStatus(req, res, 'Active', ['Deactivated'], n => `${n}’s account is active again`));
+// unlock: a Locked account (3 wrong passwords or PINs) becomes Active with its count back at 0
+router.post('/:id/unlock', (req, res) => setStatus(req, res, 'Active', ['Locked'], n => `${n}’s account is unlocked`));
 
 // delete: only an account with no records at all (anything else can only be deactivated)
 router.delete('/:id', async (req, res) => {
@@ -245,7 +262,7 @@ router.delete('/:id', async (req, res) => {
     await logAudit(conn, user, 'Delete', t.table, row[t.key], shown(row), null);
     await conn.query(`DELETE FROM ${t.table} WHERE ${t.key} = ?`, [row[t.key]]);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: `${first(row[t.name])}’s account deleted`, line: `${row[t.key]} had no records, so it was removed permanently.` });
 });
 
 // every account added, edited, deactivated or deleted, newest first

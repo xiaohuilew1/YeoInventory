@@ -1,9 +1,9 @@
-// Sign in, register, company setup, staff join and password reset checks, used by both the browser
+// Sign in, register, company setup, company code and password reset checks, used by both the browser
 // (instant feedback) and the API (the final say). Each returns { fieldId: 'message' } for every wrong field.
 // The column rules come from the table schemas (schemas.ts); messages are copied from design/login.html.
 import { countryOf } from './countries';
-import { Business_Owner, Administrator, General_Staff, fieldErrors, emailPattern, phonePattern, PHONE_MESSAGE, MIN_TEXT } from './schemas';
-import { BUSINESS_TYPES, POSITIONS } from './codes';
+import { Business_Owner, fieldErrors, emailPattern, phonePattern, PHONE_MESSAGE, MIN_TEXT } from './schemas';
+import { BUSINESS_TYPES } from './codes';
 
 export type Form = Record<string, string>;
 export type Errors = Record<string, string>;
@@ -34,7 +34,7 @@ export function passwordRules(v: string) {
 }
 
 // a password is good when every rule is met and it fits the hash (72 characters max)
-function passwordError(v: string) {
+export function passwordError(v: string) {
   const r = passwordRules(v);
   if (!(r.len && r.up && r.low && r.num && r.sym)) return 'Your password doesn’t meet all the rules yet.';
   if (v.length > 72) return 'Keep your password to 72 characters or fewer';
@@ -76,13 +76,18 @@ export function checkSignin(f: Form) {
 
 // ---------- register (Business_Owner) ----------
 
-// step 1: name, email and a strong password
+// step 1: name, email, a strong password and the same password again
 export function checkRegister(f: Form) {
   const e: Errors = fieldErrors(Business_Owner, { Owner_Name: get(f, 'rgName'), Email: get(f, 'rgEmail') }, { Owner_Name: 'rgName', Email: 'rgEmail' });
   const pw = passwordError(f.rgPass ?? '');
   if (pw) e.rgPass = pw;
+  if (!f.rgPass2) e.rgPass2 = 'Type the password again';
+  else if (f.rgPass2 !== f.rgPass) e.rgPass2 = 'The two passwords don’t match';
   return e;
 }
+
+// the 6 digit passcode from the email
+export const passcodeError = (v: string) => (/^[0-9]{6}$/.test(v) ? '' : 'Enter the 6 digit code from the email');
 
 // the business types offered in the company setup dropdown
 export const businessTypes = BUSINESS_TYPES;
@@ -106,47 +111,11 @@ export function checkCompany(f: Form) {
   return ordered(e, ['cpName', 'cpType', 'cpPhone', 'cpAddr']);
 }
 
-// ---------- staff ----------
+// ---------- company code ----------
 
 // company code: must look like YEO-0001 (the API then checks it exists)
 export function checkCode(f: Form) {
   return fieldErrors(Business_Owner, { Company_Code: get(f, 'ccode').toUpperCase() }, { Company_Code: 'ccode' });
-}
-
-// the positions someone can pick when joining as general staff
-export const staffRoles = POSITIONS;
-
-// the personal details both staff tables keep (form field → column)
-// (ID_No is the IC number of a Malaysian or the passport number of anyone else, saved in capitals)
-const PERSON_FIELDS = { Email: 'Email', ID_No: 'Ic', Gender: 'Gender', Date_Of_Birth: 'Dob', Nationality: 'Nationality' };
-function personErrors(schema: typeof Administrator | typeof General_Staff, nameColumn: string, f: Form, p: string) {
-  const values: Record<string, string> = { [nameColumn]: get(f, p + 'Name') };
-  const fields: Record<string, string> = { [nameColumn]: p + 'Name' };
-  for (const [column, suffix] of Object.entries(PERSON_FIELDS)) { values[column] = get(f, p + suffix); fields[column] = p + suffix; }
-  values.ID_No = values.ID_No.toUpperCase();
-  const e = fieldErrors(schema, values, fields);
-  const phone = phoneError(get(f, p + 'Country'), f[p + 'Phone'] ?? '', 'Phone number is required');
-  if (phone) e[p + 'Phone'] = phone;
-  return e;
-}
-
-// general staff join: name, email, nationality, IC or passport number, gender, date of birth, phone, position, a 6 digit PIN typed twice
-export function checkJoin(f: Form) {
-  const e = personErrors(General_Staff, 'Staff_Name', f, 'jn');
-  // the join form offers the system's positions only (no Others)
-  if (!POSITIONS.includes(get(f, 'jnRole'))) e.jnRole = 'Choose a position';
-  if (!pinOk(f.jnPin ?? '')) e.jnPin = 'Enter a 6 digit PIN';
-  else if (/^(\d)\1{5}$/.test(f.jnPin) || f.jnPin === '123456') e.jnPin = 'Choose a PIN that is harder to guess';
-  else if (f.jnPin2 !== f.jnPin) e.jnPin2 = 'PINs do not match';
-  return ordered(e, ['jnName', 'jnEmail', 'jnRole', 'jnNationality', 'jnIc', 'jnDob', 'jnGender', 'jnPhone', 'jnPin', 'jnPin2']);
-}
-
-// an administrator account the business owner creates: the same details, and a strong password
-export function checkAdmin(f: Form) {
-  const e = personErrors(Administrator, 'Admin_Name', f, 'ad');
-  const pw = passwordError(f.adPass ?? '');
-  if (pw) e.adPass = pw;
-  return ordered(e, ['adName', 'adEmail', 'adNationality', 'adIc', 'adDob', 'adGender', 'adPhone', 'adPass']);
 }
 
 // ---------- forgot password ----------
@@ -156,11 +125,13 @@ export function checkForgot(f: Form) {
   return fieldErrors(Business_Owner, { Email: get(f, 'fgEmail') }, { Email: 'fgEmail' });
 }
 
-// new password after a reset: same rules as registering
+// new password after a reset: same rules as registering, typed twice
 export function checkNewPassword(f: Form) {
   const e: Errors = {};
   const pw = passwordError(f.fgNew ?? '');
   if (pw) e.fgNew = pw;
+  if (!f.fgNew2) e.fgNew2 = 'Type the new password again';
+  else if (f.fgNew2 !== f.fgNew) e.fgNew2 = 'The two passwords don’t match';
   return e;
 }
 

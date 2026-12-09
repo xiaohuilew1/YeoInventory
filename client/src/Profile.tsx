@@ -1,22 +1,26 @@
-// Your profile (business owner only): the identity card, where you're signed in, your name and email, company
-// with its company code, and sign-in & security. Markup, CSS and copy follow design/profile.html; every check
-// and save goes to the API, which writes each change to the audit trail.
+// Your profile. Every role sees their identity card, their details and where they're signed in. The business owner
+// also edits their name and email and the company, chooses how they sign in and can close the company account; an
+// administrator who signs in with a password changes it here. Markup, CSS and copy follow design/profile.html;
+// every check and save goes to the API, which writes each change to the audit trail.
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { User, go } from './api';
+import { User, Kind, go } from './api';
 import { call, when, useModal, useCardToast, Icon, P } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import { checkMe, checkCompanyProfile, checkPassword, avoidWords, strength, e164 } from '../../shared/profile';
-import { BUSINESS_TYPES, type SignInMethod } from '../../shared/codes';
+import { BUSINESS_TYPES, GENDER, label, type SignInMethod } from '../../shared/codes';
+import { countryByAlpha3 } from '../../shared/countries';
 import { splitPhone } from './PhoneInput';
 import CountryCombo from './CountryCombo';
 import { googleCode } from './google';
 
 type Session = { sid: string; name: string; mobile: boolean; ip: string; signedInAt: number | null; seenAt: number | null; current: boolean };
 type Data = {
-  id: string; name: string; email: string; method: SignInMethod; hasPassword: boolean;
+  id: string; kind: Kind; role: string; name: string; email: string | null; method: SignInMethod | 'PIN'; hasPassword: boolean;
   company: { name: string; type: string; phone: string; addr: string; code: string };
   memberSince: string; lastSignIn: number | null; sessions: Session[];
+  // an administrator or general staff (as the business owner entered them)
+  phone?: string; idNo?: string; nat?: string; gender?: string; dob?: string; position?: string | null;
 };
 
 // call the profile API
@@ -33,7 +37,7 @@ const seen = (s: Session) => (s.current || (s.seenAt && Date.now() - s.seenAt < 
 const initials = (n: string) => n.split(' ').map(w => w.charAt(0)).join('').slice(0, 2).toUpperCase();
 
 // the forms as they start from the saved record (Business_Owner keeps the owner's name and email only)
-const meForm = (d: Data): Form => ({ sName: d.name, sEmail: d.email });
+const meForm = (d: Data): Form => ({ sName: d.name, sEmail: d.email ?? '' });
 const coForm = (d: Data): Form => {
   const ph = splitPhone(d.company.phone), listed = BUSINESS_TYPES.includes(d.company.type);
   return { coName: d.company.name, coType: listed ? d.company.type : 'oth', coTypeTxt: listed ? '' : d.company.type, coCountry: ph.iso, coPhoneNum: ph.national, coAddr: d.company.addr };
@@ -44,10 +48,10 @@ const coSaved = (f: Form) => [f.coName.trim(), f.coType === 'oth' ? f.coTypeTxt.
 
 export default function Profile({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const modal = useModal<'regen'>();
+  const modal = useModal<'close'>();
   const { toast, el: toastEl } = useCardToast();
 
-  // load the profile (anyone but the business owner goes back to the dashboard)
+  // load the profile
   async function load() {
     const r = await send('GET', '');
     if (r.status === 403) return go('/dashboard');
@@ -81,7 +85,7 @@ export default function Profile({ me }: { me: User }) {
         <div>
           <div className="crumb">{me.companyName} · <b>Your profile</b></div>
           <h1>Your profile</h1>
-          <p className="sub">Your details, your company, and how you sign in.</p>
+          <p className="sub">{data.kind === 'BO' ? 'Your details, your company, and how you sign in.' : 'Your details and where you’re signed in. Ask your business owner to change them.'}</p>
         </div>
       </div>
 
@@ -91,15 +95,15 @@ export default function Profile({ me }: { me: User }) {
           <section className="register glassP pcard idcard" style={{ '--d': '.08s' } as CSSProperties}>
             <div className="avbig">{initials(data.name)}</div>
             <div className="nm">{data.name}</div>
-            <div className="em">{data.email}</div>
-            <span className="badge" style={{ color: 'var(--inkbtn-fg)', background: 'var(--inkbtn)' }}>Business owner</span>
+            <div className="em">{data.email ?? 'Signs in with a PIN on a shop device'}</div>
+            <span className="badge" style={{ color: 'var(--inkbtn-fg)', background: 'var(--inkbtn)' }}>{data.role}</span>
             <div className="kv">
-              <div><span>Owner ID</span><span className="sid">{data.id}</span></div>
+              <div><span>{data.kind === 'BO' ? 'Owner ID' : data.kind === 'AD' ? 'Administrator ID' : 'Staff ID'}</span><span className="sid">{data.id}</span></div>
               <div><span>Company</span><span>{data.company.name}</span></div>
               <div><span>Company code</span><span className="sid">{data.company.code}</span></div>
               <div><span>Member since</span><span>{dateOnly(data.memberSince)}</span></div>
               <div><span>Last sign in</span><span>{data.lastSignIn ? stamp(data.lastSignIn) : 'Never'}</span></div>
-              <div><span>Sign-in method</span><span>{data.method}</span></div>
+              <div><span>Sign-in method</span><span>{data.method === 'PIN' ? '6 digit PIN' : data.method}</span></div>
             </div>
           </section>
           <section className="register glassP pcard" style={{ '--d': '.14s' } as CSSProperties}>
@@ -114,35 +118,26 @@ export default function Profile({ me }: { me: User }) {
           </section>
         </div>
 
-        {/* right: forms */}
+        {/* right: forms (the business owner) or their details (an administrator or general staff) */}
         <div className="pcol">
-          <MeCard data={data} reload={load} toast={toast} />
-          <CompanyCard data={data} reload={load} toast={toast} regen={() => modal.open('regen')} />
-          <SecurityCard data={data} reload={load} toast={toast} />
+          {data.kind === 'BO' ? <>
+            <MeCard data={data} reload={load} toast={toast} />
+            <CompanyCard data={data} reload={load} toast={toast} />
+            <SecurityCard data={data} reload={load} toast={toast} />
+            <section className="register glassP pcard" style={{ '--d': '.38s' } as CSSProperties}>
+              <div className="chd"><div><h2>Close company account</h2><div className="cs">Every account of {data.company.name} stops working · your records are kept.</div></div></div>
+              <div className="cfoot" style={{ marginTop: 0 }}><button type="button" className="btn btn-red-solid" onClick={() => modal.open('close')}>Close company account</button></div>
+            </section>
+          </> : <>
+            <DetailsCard data={data} />
+            {data.kind === 'AD' && data.method === 'Password' && <SecurityCard data={data} reload={load} toast={toast} />}
+          </>}
         </div>
       </div>
 
-      {/* regenerate the company code: confirm first */}
+      {/* close the company account: the password (or the company name for a Google account) and a confirmation */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
-        {modal.name === 'regen' && (
-          <div className="modal" id="mRegen" role="dialog" aria-modal="true" aria-labelledby="mRegenT">
-            <div className="mb" style={{ paddingTop: 24 }}>
-              <div className="dlg-icon" style={{ background: 'var(--amberbg)', color: 'var(--amber)' }}><Icon d="M13 8A5 5 0 113.6 5.5M3 2.5v3h3" size={18} w={1.4} /></div>
-              <h2 id="mRegenT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>Regenerate the company code?</h2>
-              <p className="dlgp">The old code <b>stops working immediately</b> and every shop device is signed out · staff will need the new code to join again. Your accounts and records are not affected.</p>
-              <div className="mfoot">
-                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
-                <button className="btn btn-dark" onClick={async () => {
-                  const r = await send('POST', '/code');
-                  modal.close();
-                  if (!r.ok) return toast('Not changed', r.data.error || 'Something went wrong. Try again.', 'err');
-                  await load();
-                  toast('New company code', `${r.data.code} · ${r.data.old} no longer works and ${r.data.signedOut} shop ${r.data.signedOut === 1 ? 'device was' : 'devices were'} signed out.`);
-                }}>Regenerate code</button>
-              </div>
-            </div>
-          </div>
-        )}
+        {modal.name === 'close' && <CloseModal data={data} close={modal.close} />}
       </div>
       {toastEl}
     </>
@@ -225,7 +220,7 @@ function MeCard({ data, reload, toast }: CardProps) {
 
 // ---------- company ----------
 
-function CompanyCard({ data, reload, toast, regen }: CardProps & { regen: () => void }) {
+function CompanyCard({ data, reload, toast }: CardProps) {
   const [f, setF] = useState<Form>(coForm(data));
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -256,7 +251,7 @@ function CompanyCard({ data, reload, toast, regen }: CardProps & { regen: () => 
     navigator.clipboard?.writeText(data.company.code).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
-    toast('Company code copied', `${data.company.code} · share it with staff joining on the shop device.`);
+    toast('Company code copied', `${data.company.code} · enter it on a shop device to enrol it.`);
   }
 
   return (
@@ -283,9 +278,8 @@ function CompanyCard({ data, reload, toast, regen }: CardProps & { regen: () => 
       </div>
       <div className="codebox">
         <div><div className="micro" style={{ margin: '0 0 2px' }}>Company code</div><div className="cd">{data.company.code}</div></div>
-        <div className="cx">Staff enter this on the shop device to join your company. Regenerating it signs out every shop device.</div>
+        <div className="cx">Enter this on a shop device to enrol it · staff then sign in there with their name and PIN.</div>
         <button type="button" className="btn btn-ghost" style={{ padding: '9px 14px', fontSize: 13 }} onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-        <button type="button" className="linkbtn" onClick={regen}>Regenerate</button>
       </div>
       <div className="cfoot">
         <button type="button" className="btn btn-ghost" disabled={!dirty || busy} onClick={() => { setF(coForm(data)); c.setShown(false); c.setServer({}); toast('Changes discarded', 'Your saved company details are back.'); }}>Discard changes</button>
@@ -306,7 +300,9 @@ function SecurityCard({ data, reload, toast }: CardProps) {
   const [gBusy, setGBusy] = useState(false);
   const words = avoidWords(data.name, data.company.name);
   const typing = f.sMethod === 'Password' && !!(f.sCur || f.sNew || f.sCon);
-  const c = useChecks(form => (form.sMethod === 'Password' && (form.sCur || form.sNew || form.sCon) ? checkPassword(form, words) : {}));
+  // no password yet (a Google account switching to Password): there is no current password to type
+  const pwCheck = (form: Form) => { const e = checkPassword(form, words); if (!data.hasPassword) delete e.fCur; return e; };
+  const c = useChecks(form => (form.sMethod === 'Password' && (form.sCur || form.sNew || form.sCon) ? pwCheck(form) : {}));
   const errors = c.errors(f);
   const methodChanged = f.sMethod !== data.method;
   const gate = f.sMethod === 'Google' && methodChanged && !gLinked;
@@ -314,7 +310,7 @@ function SecurityCard({ data, reload, toast }: CardProps) {
   const err = (k: string) => (c.shown ? errors[k] ?? '' : '');
   const set = (k: string, v: string) => { setF(p => ({ ...p, [k]: v })); c.setServer({}); };
   const meter = strength(f.sNew);
-  const newOk = f.sNew && !checkPassword(f, words).fNew;
+  const newOk = f.sNew && !pwCheck(f).fNew;
 
   // reset the card to the saved method with empty password boxes
   function reset() { setF({ sMethod: data.method, sCur: '', sNew: '', sCon: '' }); setGLinked(false); c.setShown(false); c.setServer({}); }
@@ -336,7 +332,7 @@ function SecurityCard({ data, reload, toast }: CardProps) {
 
   async function save() {
     c.setShown(true);
-    if (typing && hasErrors(checkPassword(f, words))) return c.shake();
+    if (typing && hasErrors(pwCheck(f))) return c.shake();
     setBusy(true);
     const r = await send('PUT', '/security', f);
     setBusy(false);
@@ -351,8 +347,8 @@ function SecurityCard({ data, reload, toast }: CardProps) {
 
   return (
     <section className="register glassP pcard" ref={c.card} style={{ '--d': '.32s' } as CSSProperties}>
-      <div className="chd"><div><h2>Sign-in &amp; security</h2><div className="cs">How you get into Yeo Inventory.</div></div></div>
-      <div className={fcls(err('fMethod'), c.shown)} style={{ marginTop: 0 }}><label htmlFor="sMethod">Sign-in method</label>
+      <div className="chd"><div><h2>{data.kind === 'BO' ? 'Sign-in & security' : 'Change your password'}</h2><div className="cs">{data.kind === 'BO' ? 'How you get into Yeo Inventory.' : 'Type your current password, then the new one twice.'}</div></div></div>
+      <div className={fcls(err('fMethod'), c.shown)} style={{ marginTop: 0 }} hidden={data.kind !== 'BO'}><label htmlFor="sMethod">Sign-in method</label>
         <select className="fld" id="sMethod" value={f.sMethod} onChange={e => { set('sMethod', e.target.value); setGLinked(false); }}>
           <option value="Password">Email and password</option><option value="Google">Continue with Google</option>
         </select><p className="ferr">{err('fMethod')}</p></div>
@@ -365,7 +361,7 @@ function SecurityCard({ data, reload, toast }: CardProps) {
         <div className="gok" hidden={!(gLinked || (f.sMethod === 'Google' && !methodChanged))}><Icon d={P.tick} size={13} w={2} /><span>{gLinked ? gText : `Google account linked · ${data.email}`}</span></div>
       </div>
       <div hidden={f.sMethod !== 'Password'}>
-        <div className={fcls(err('fCur'), c.shown)} style={{ marginTop: 14 }}><label htmlFor="sCur">Current password</label>
+        <div className={fcls(err('fCur'), c.shown)} style={{ marginTop: 14 }} hidden={!data.hasPassword}><label htmlFor="sCur">Current password</label>
           <input className="fld" id="sCur" type="password" maxLength={72} autoComplete="current-password" value={f.sCur} onChange={e => set('sCur', e.target.value)} /><p className="ferr">{err('fCur')}</p></div>
         <div className="frow">
           <div className={fcls(err('fNew'), c.shown, ' pw' + (newOk ? ' ok' : ''))}><label htmlFor="sNew">New password</label>
@@ -381,5 +377,77 @@ function SecurityCard({ data, reload, toast }: CardProps) {
         <SaveButton busy={busy} disabled={!dirty || gate} onClick={save} text={gate ? 'Link Google to continue' : 'Save changes'} />
       </div>
     </section>
+  );
+}
+
+// ---------- an administrator's or general staff's own details (read only) ----------
+
+function DetailsCard({ data }: { data: Data }) {
+  const rows: [string, string][] = [
+    ['Full name', data.name],
+    ...(data.email ? [['Email', data.email] as [string, string]] : []),
+    ...(data.position ? [['Position', data.position] as [string, string]] : []),
+    ['Mobile phone', data.phone ?? ''],
+    ['Nationality', countryByAlpha3(data.nat ?? '')?.[0] ?? data.nat ?? ''],
+    [data.nat === 'MYS' ? 'IC number' : 'Passport number', data.idNo ?? ''],
+    ['Date of birth', data.dob ? dateOnly(data.dob) : ''],
+    ['Gender', data.gender ? label(GENDER, data.gender) : ''],
+  ];
+  return (
+    <section className="register glassP pcard" style={{ '--d': '.2s' } as CSSProperties}>
+      <div className="chd"><div><h2>Your details</h2><div className="cs">Kept by your business owner · ask them to change anything here{data.kind === 'GS' ? ' or to reset your PIN' : ''}.</div></div></div>
+      <div className="kv" style={{ marginTop: -6 }}>
+        {rows.map(([k, v]) => <div key={k}><span>{k}</span><span>{v}</span></div>)}
+      </div>
+    </section>
+  );
+}
+
+// ---------- close the company account ----------
+
+function CloseModal({ data, close }: { data: Data; close: () => void }) {
+  const google = data.method === 'Google';
+  const [secret, setSecret] = useState('');
+  const [sure, setSure] = useState(false);
+  const [errors, setErrors] = useState<Form>({});
+  const [busy, setBusy] = useState(false);
+
+  async function confirm() {
+    const local: Form = {};
+    if (!secret.trim()) local.clPass = google ? 'Type your company name to confirm' : 'Enter your password';
+    if (!sure) local.clConfirm = 'Tick the box to confirm';
+    if (hasErrors(local)) return setErrors(local);
+    setBusy(true);
+    const r = await send('POST', '/close', google ? { companyName: secret, confirm: sure } : { password: secret, confirm: sure });
+    setBusy(false);
+    if (!r.ok) return setErrors(r.data.errors ?? { clPass: r.data.error || 'Something went wrong. Try again.' });
+    location.href = '/login';
+  }
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mCloseT">
+      <div className="mb" style={{ paddingTop: 24 }}>
+        <div className="dlg-icon"><Icon d={P.trash} size={18} /></div>
+        <h2 id="mCloseT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>Close {data.company.name}’s account?</h2>
+        <p className="dlgp">You, your administrators and your general staff are <b>signed out and can no longer sign in</b>. The records stay in the database. This cannot be undone from the app.</p>
+        <div className={'f' + (errors.clPass ? ' invalid' : '')}>
+          <label htmlFor="clPass">{google ? 'Type your company name' : 'Your password'}</label>
+          <input className="fld" id="clPass" type={google ? 'text' : 'password'} maxLength={google ? 100 : 72} autoComplete={google ? 'off' : 'current-password'}
+            value={secret} onChange={e => { setSecret(e.target.value); setErrors(({ clPass: _, ...rest }) => rest); }} />
+          <p className="ferr">{errors.clPass}</p>
+        </div>
+        <div className={'f' + (errors.clConfirm ? ' invalid' : '')}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 400 }}>
+            <input type="checkbox" checked={sure} onChange={e => { setSure(e.target.checked); setErrors(({ clConfirm: _, ...rest }) => rest); }} />
+            I understand every account of {data.company.name} will stop working
+          </label>
+          <p className="ferr">{errors.clConfirm}</p>
+        </div>
+        <div className="mfoot">
+          <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={close}>Cancel</button>
+          <button className="btn btn-red-solid" disabled={busy} onClick={confirm}>{busy ? <><span className="spinner" aria-hidden="true"></span>Closing…</> : 'Close company account'}</button>
+        </div>
+      </div>
+    </div>
   );
 }

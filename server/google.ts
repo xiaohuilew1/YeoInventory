@@ -13,8 +13,8 @@ export const googleClientId = () => clientId() || null;
 // the message when Google sign-in isn't set up
 export const GOOGLE_OFF = 'Google sign-in isn’t set up yet · add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the .env file';
 
-// swap the popup's one-time code for the Google account it belongs to: { googleId, email } or an error message
-export async function googleAccount(code: unknown): Promise<{ googleId: string; email: string } | { error: string }> {
+// swap the popup's one-time code for the Google account it belongs to: { googleId, email, name } or an error message
+export async function googleAccount(code: unknown): Promise<{ googleId: string; email: string; name: string } | { error: string }> {
   if (!clientId() || !clientSecret()) return { error: GOOGLE_OFF };
   if (typeof code !== 'string' || !code) return { error: 'Google sign-in was cancelled. Try again.' };
 
@@ -31,5 +31,5 @@ export async function googleAccount(code: unknown): Promise<{ googleId: string; 
     .then(r => r.json()).catch(() => ({}));
   if (info.aud !== clientId() || !info.sub) return { error: 'Google didn’t accept that sign-in. Try again.' };
   if (info.email_verified !== 'true' && info.email_verified !== true) return { error: 'That Google account’s email isn’t verified yet.' };
-  return { googleId: String(info.sub), email: String(info.email).toLowerCase() };
+  return { googleId: String(info.sub), email: String(info.email).toLowerCase(), name: String(info.name ?? '').trim() };
 }
