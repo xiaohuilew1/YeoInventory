@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, User } from './api';
+import { api, canOpen, User } from './api';
 import AppNav from './AppNav';
 import Dashboard from './Dashboard';
 import Ingredients from './Ingredients';
@@ -90,7 +90,10 @@ function App() {
   }, []);
 
   if (!me) return null;
-  const [name, Page, css] = PAGES[location.pathname] ?? PAGES['/dashboard']; // anything else (/) is the dashboard
+  // anything else (/), or a page this role can't open, is the dashboard
+  const path = PAGES[location.pathname] && canOpen(me.kind, location.pathname) ? location.pathname : '/dashboard';
+  if (path !== location.pathname) history.replaceState(null, '', path);
+  const [name, Page, css] = PAGES[path];
   return (
     <>
       <style>{css + fitCss}</style>

@@ -2,7 +2,7 @@
 // with the account menu under the avatar: who is signed in, help, and sign out.
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, go, User } from './api';
+import { api, go, canOpen, User } from './api';
 import logo from './logo.png';
 import './accountMenu.css';
 import Bell from './Bell';
@@ -48,8 +48,8 @@ export default function AppNav({ current, user }: { current: string; user: User 
     <header className="nav glassP">
       <span className="brand"><img className="blogo" src={logo} alt="Yeo Inventory" /></span>
       <nav className="navpills" aria-label="Main">
-        {/* the Staff page is for the business owner only */}
-        {PAGES.filter(([label]) => label !== 'Staff' || user.role === 'Business owner').map(([label, href, tip, d]) => (
+        {/* each role sees only the pages it can open */}
+        {PAGES.filter(([, href]) => href && canOpen(user.kind, href)).map(([label, href, tip, d]) => (
           <button key={label} data-tip={tip} aria-current={label === current ? 'page' : undefined}
             onClick={() => { if (href && label !== current) go(href); }}>
             <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d={d} style={line} /></svg>{label}
@@ -70,12 +70,10 @@ export default function AppNav({ current, user }: { current: string; user: User 
                   <div className="e">{user.email ?? `Company code ${user.companyCode}`}</div>
                 </div>
               </div>
-              {/* the business owner's profile page */}
-              {user.role === 'Business owner' && (
-                <button className="mi" role="menuitem" onClick={() => { setOpen(false); go('/profile'); }}>
-                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 7.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" style={line} /></svg>Your profile
-                </button>
-              )}
+              {/* every role has its own profile page */}
+              <button className="mi" role="menuitem" onClick={() => { setOpen(false); go('/profile'); }}>
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 7.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" style={line} /></svg>Your profile
+              </button>
               <button className="mi" role="menuitem" onClick={() => { location.href = 'mailto:support@yeoinventory.my'; }}>
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }}></circle><path d="M6.5 6.4c.2-.8 1-1.3 1.7-1.3.9 0 1.6.6 1.6 1.4 0 1.2-1.6 1.3-1.6 2.5M8.1 11.2h.01" style={line} /></svg>Help &amp; support
               </button>

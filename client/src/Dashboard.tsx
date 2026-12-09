@@ -1,8 +1,11 @@
-// Dashboard: today's stock picture. Markup, CSS and copy follow design/dashboard.html;
+// Dashboard: the page each role lands on after signing in. Markup, CSS and copy follow design/dashboard.html;
 // every tile, chart and list comes from live queries in server/dashboard.ts.
+//   · business owner and administrator: stock value, attention, purchase orders, deliveries, usage, activity, AI insights
+//     (the owner is pointed at orders awaiting their approval, an administrator at drafts to submit)
+//   · general staff: orders to complete, what is running out or expiring, dishes that can't be made
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, go, pageZoom, User } from './api';
+import { go, pageZoom, User } from './api';
 import { call, rm, firstName, Count, Icon, P, AiBody, niceMax } from './ui';
 import { fmtQty } from '../../shared/ingredients';
 import { label, AUDIT_LABEL, type AuditAction } from '../../shared/codes';
@@ -10,15 +13,18 @@ import { MONS } from '../../shared/reports';
 
 type Series = { labels: string[]; act: number[]; fc: number[] };
 type Data = {
-  stockValue: number; attention: number;
+  role: 'BO' | 'AD' | 'GS'; attention: number; unavailable: number;
+  orders: { today: number; processing: number; list: { id: string; no: string; at: string; total: number; items: number }[] };
+  // the business owner and administrators only
+  stockValue?: number;
   health: { healthy: number; low: number; critical: number; out: number; total: number };
   runningOut: { name: string; unit: string; qty: number; min: number; level: 'out' | 'low'; daily: number }[];
   expiring: { name: string; unit: string; qty: number; expires: string; days: number }[];
-  pos: { draft: number; awaiting: number; confirmed: number };
-  deliveries: { supplier: string; items: string; expected: string }[];
-  chart: { weekly: Series; monthly: Series };
-  activity: { id: string; table: string; action: AuditAction; detail: string; who: string; at: string }[];
-  insight: { ordersToday: number; completedToday: number; salesToday: number; wastageWeek: number; topReason: string | null };
+  pos?: { draft: number; awaiting: number; confirmed: number; rejected: number };
+  deliveries?: { no: string; supplier: string; items: string; expected: string; late: boolean }[];
+  chart?: { weekly: Series; monthly: Series };
+  activity?: { id: string; table: string; action: AuditAction; detail: string; who: string; at: string }[];
+  insight?: { ordersToday: number; completedToday: number; salesToday: number; wastageWeek: number; topReason: string | null };
 };
 
 // ---------- small helpers ----------
@@ -63,24 +69,24 @@ function paceText(qty: number, min: number, unit: string, daily: number) {
 // which module each audited table belongs to, for the activity feed
 const MODULES: Record<string, string> = {
   Ingredient: 'Ingredients', Batch: 'Ingredients', Stock_Movement: 'Ingredients', Menu_Item: 'Menu', Recipe_Line: 'Menu',
-  Order: 'Orders', Order_Item: 'Orders', Supplier: 'Suppliers', Purchase_Order: 'Suppliers', Purchase_Order_Line: 'Suppliers',
-  Report: 'Reports', Business_Owner: 'Account', Administrator: 'Staff', General_Staff: 'Staff',
+  Orders: 'Orders', Order_Item: 'Orders', Supplier: 'Suppliers', Purchase_Order: 'Suppliers', Purchase_Order_Line: 'Suppliers',
+  Report: 'Reports', Business_Owner: 'Account', Administrator: 'Staff', General_Staff: 'Staff', Category: 'Lists',
 };
 // Audit_Log.Action Create / Update / Delete, shown with its label from codes.ts
 const ACT_ICON: Record<string, string> = { Create: P.plus, Update: P.pencil, Delete: P.trash };
 
 // 2 to 3 advisory sentences from the live numbers
 function insight(d: Data) {
-  const i = d.insight, s: string[] = [];
+  const i = d.insight!, s: string[] = [];
   s.push(i.ordersToday
-    ? `${plural(i.ordersToday, 'order')} recorded today, ${i.completedToday} completed for ${rm(i.salesToday)} in sales.`
-    : 'No orders recorded yet today.');
+    ? `${plural(i.ordersToday, 'order')} came in today for ${rm(i.salesToday)} in sales${d.orders.processing ? `, ${d.orders.processing} still to complete` : ''}.`
+    : 'No orders have come in yet today.');
   const first = d.runningOut[0];
   if (first) s.push(`${first.name} needs restocking first (${fmtQty(first.qty)} ${first.unit} left)${d.runningOut.length > 1 ? `, with ${plural(d.runningOut.length - 1, 'more ingredient')} below minimum` : ''}.`);
   else if (d.expiring[0]) s.push(`Use ${d.expiring[0].name} first · a batch ${expiresText(d.expiring[0].days)}.`);
   else s.push('Every ingredient is above its minimum level.');
   if (i.wastageWeek) s.push(`Wastage this week is ${rm(i.wastageWeek)}${i.topReason ? `, mostly ${i.topReason}` : ''}.`);
-  else if (d.pos.awaiting) s.push(`${plural(d.pos.awaiting, 'purchase order is', 'purchase orders are')} waiting for approval.`);
+  else if (d.pos?.awaiting) s.push(`${plural(d.pos.awaiting, 'purchase order is', 'purchase orders are')} waiting for approval.`);
   return s.join(' ');
 }
 
@@ -104,10 +110,18 @@ export default function Dashboard({ me }: { me: User }) {
 
   if (!d) return null;
   const healthyPct = d.health.total ? Math.round(d.health.healthy / d.health.total * 100) : 0;
-  const openPos = d.pos.draft + d.pos.awaiting + d.pos.confirmed;
-  const poSub = [plural(d.pos.draft, 'draft'), d.pos.awaiting ? `${d.pos.awaiting} awaiting approval` : '', `${d.pos.confirmed} arriving soon`].filter(Boolean).join(', ');
+  if (d.role === 'GS') return <StaffDashboard d={d} me={me} healthyPct={healthyPct} tab={tab} setTab={setTab} />;
+  const pos = d.pos!, deliveries = d.deliveries!;
+  const openPos = pos.draft + pos.awaiting + pos.confirmed + pos.rejected;
+  // the business owner is pointed at what waits for their approval, an administrator at drafts and rejections to fix
+  const poSub = d.role === 'BO'
+    ? [pos.awaiting ? `${pos.awaiting} awaiting your approval` : 'none awaiting approval', `${pos.confirmed} arriving soon`].join(', ')
+    : [plural(pos.draft, 'draft'), pos.rejected ? `${pos.rejected} rejected to fix` : '', `${pos.confirmed} arriving soon`].filter(Boolean).join(', ');
+  const poButton: [string, string] = d.role === 'BO' && pos.awaiting
+    ? [`Review ${plural(pos.awaiting, 'purchase order')} awaiting approval`, '/suppliers?tab=po']
+    : pos.draft || pos.rejected ? ['View purchase order drafts', '/suppliers?tab=po'] : ['View restock suggestions', '/suppliers'];
   const today = todayIso();
-  const due = d.deliveries.filter(x => x.expected <= today);
+  const due = deliveries.filter(x => x.expected <= today);
 
   return (
     <>
@@ -124,7 +138,7 @@ export default function Dashboard({ me }: { me: User }) {
       <div className="grid kpis">
         <section className="card glassP kpi" style={{ '--d': '.05s' } as CSSProperties}>
           <div className="kic" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4.5h12.4v7H1.8zM8 9.6a1.6 1.6 0 100-3.2 1.6 1.6 0 000 3.2zM4 8h.01M12 8h.01" style={stroke13} /></svg></div>
-          <div className="kv num"><span className="rm">RM</span><Count to={d.stockValue} ms={1500} format={v => v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} /></div>
+          <div className="kv num"><span className="rm">RM</span><Count to={d.stockValue ?? 0} ms={1500} format={v => v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} /></div>
           <div className="kl">Stock value</div>
           <div className="ks">what your ingredients are worth now</div>
         </section>
@@ -177,9 +191,7 @@ export default function Dashboard({ me }: { me: User }) {
             {tab === 'exp' && !d.expiring.length && <div className="arow2"><div className="mid"><div className="stt">No batches expire in the next 7 days.</div></div></div>}
           </div>
           <div className="foot2">
-            <button className="btn btn-dark" style={{ marginLeft: 'auto' }} onClick={() => { go(d.pos.draft ? '/suppliers?tab=po' : '/suppliers'); }}>
-              {d.pos.draft ? 'View purchase order draft' : 'View restock suggestions'}
-            </button>
+            <button className="btn btn-dark" style={{ marginLeft: 'auto' }} onClick={() => go(poButton[1])}>{poButton[0]}</button>
           </div>
         </section>
 
@@ -194,19 +206,19 @@ export default function Dashboard({ me }: { me: User }) {
           {/* arriving today: confirmed purchase orders due today or overdue */}
           <section className="card glassP" style={{ '--d': '.36s' } as CSSProperties}>
             <div className="ct">Arriving today</div>
-            <div className="cs">{d.deliveries.length ? `${plural(d.deliveries.length, 'delivery', 'deliveries')} on the way` : 'No deliveries on the way'}</div>
+            <div className="cs">{deliveries.length ? `${plural(deliveries.length, 'delivery', 'deliveries')} on the way` : 'No deliveries on the way'}</div>
             <div style={{ marginTop: 8 }}>
               {due.map((x, i) => (
                 <div className="drow" key={i}>
                   <span className="ic"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d={TRUCK} style={stroke13} /></svg></span>
-                  <div><div className="dn">{x.supplier}</div><div className="di">{x.items}</div></div>
+                  <div><div className="dn">{x.supplier} · {x.no}</div><div className="di">{x.items}</div></div>
                   <span className="dt" style={x.expected < today ? { color: 'var(--red)', background: 'var(--redbg)' } : undefined}>
                     {x.expected < today ? `overdue · due ${short(x.expected)}` : 'due today'}
                   </span>
                 </div>
               ))}
               {!due.length && (
-                <div className="drow"><div className="di">{d.deliveries.length ? `Nothing due today · next delivery expected ${short(d.deliveries[0].expected)}.` : 'Approved purchase orders show up here until they are received.'}</div></div>
+                <div className="drow"><div className="di">{deliveries.length ? `Nothing due today · next delivery expected ${short(deliveries[0].expected)}.` : 'Approved purchase orders show up here until they are received.'}</div></div>
               )}
             </div>
           </section>
@@ -214,7 +226,7 @@ export default function Dashboard({ me }: { me: User }) {
 
         {/* consumption & demand */}
         <section className="card glassP chartCard" style={{ '--d': '.38s' } as CSSProperties}>
-          <Chart chart={d.chart} />
+          <Chart chart={d.chart!} />
         </section>
 
         {/* recent activity across every module */}
@@ -222,13 +234,13 @@ export default function Dashboard({ me }: { me: User }) {
           <div className="ct">Recent activity</div>
           <div className="cs">Latest changes across your shop · newest first</div>
           <div className="rows">
-            {d.activity.map(a => (
+            {d.activity!.map(a => (
               <div className="actrow" key={a.id}>
                 <span className="ic"><Icon d={ACT_ICON[a.action]} size={12} w={a.action === 'Update' ? 1.3 : 1.5} /></span>
                 <div className="tx"><b>{a.detail}</b><div className="tm">{label(AUDIT_LABEL, a.action)} · {MODULES[a.table] ?? a.table} · {ago(a.at)} · {firstName(a.who)}</div></div>
               </div>
             ))}
-            {!d.activity.length && <div className="actrow"><div className="tx"><div className="tm">Nothing has happened yet · add an ingredient to get started.</div></div></div>}
+            {!d.activity!.length && <div className="actrow"><div className="tx"><div className="tm">Nothing has happened yet · add an ingredient to get started.</div></div></div>}
           </div>
         </section>
 
@@ -239,11 +251,109 @@ export default function Dashboard({ me }: { me: User }) {
             <AiBody text={insight(d)} chips={[
               ['See restock suggestions', () => { go('/suppliers'); }],
               ['Open reports', () => { go('/reports'); }],
-              ['Record an order', () => { go('/orders'); }],
+              ['Open orders', () => { go('/orders'); }],
             ]} />
             <div className="foot">Advisory only · all stock decisions remain with staff.</div>
           </div>
         </section>
+      </div>
+    </>
+  );
+}
+
+// ---------- the general staff's dashboard ----------
+
+// "14:05" for an order time
+const hm = (at: string) => at.slice(11, 16);
+
+function StaffDashboard({ d, me, healthyPct, tab, setTab }: { d: Data; me: User; healthyPct: number; tab: 'run' | 'exp'; setTab: (t: 'run' | 'exp') => void }) {
+  return (
+    <>
+      <div className="phead">
+        <div>
+          <div className="crumb">{me.companyName} · Dashboard</div>
+          <h1>{greeting()}, {firstName(me.name)}</h1>
+        </div>
+      </div>
+
+      <div className="grid kpis">
+        <section className="card glassP kpi" style={{ '--d': '.05s' } as CSSProperties}>
+          <div className="kic" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11l-1.3-.9-1.35.9L8 12.6l-1.35.9-1.35-.9-1.3.9V2.5zM6 5.6h4M6 8h4" style={stroke13} /></svg></div>
+          <div className="kv num"><Count to={d.orders.processing} ms={1100} /></div>
+          <div className="kl">Orders to complete</div>
+          <div className="ks">{plural(d.orders.today, 'order')} came in today</div>
+        </section>
+        <section className="card glassP kpi" style={{ '--d': '.1s' } as CSSProperties}>
+          <div className="kic red" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 1.8 13h12.4zM8 6.6v3.2M8 11.6v.2" style={stroke13} /></svg></div>
+          <div className="kv num red"><Count to={d.attention} ms={1100} /></div>
+          <div className="kl">Needs attention</div>
+          <div className="ks">running out or expiring soon</div>
+        </section>
+        <section className="card glassP kpi" style={{ '--d': '.15s' } as CSSProperties}>
+          <div className="kic" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v3.4M3.3 2.5v2.7c0 .9.8 1.7 1.7 1.7s1.7-.8 1.7-1.7V2.5M5 6.9v6.6M11.6 13.5V2.5c-1.7 1.2-2.4 3.6-1.5 5.7.3.6.9 1 1.5 1.2z" style={stroke13} /></svg></div>
+          <div className="kv num"><Count to={d.unavailable} ms={1100} /></div>
+          <div className="kl">Dishes unavailable</div>
+          <div className="ks">not enough stock to make</div>
+        </section>
+        <section className="card glassP kpi" style={{ '--d': '.2s' } as CSSProperties}>
+          <div className="kic" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14A6 6 0 108 2a6 6 0 000 12zM5.4 8.2 7.2 10l3.4-4" style={stroke13} /></svg></div>
+          <div className="kv num"><Count to={healthyPct} ms={1300} />%</div>
+          <div className="kl">Healthy stock</div>
+          <div className="ks">of {plural(d.health.total, 'ingredient')}</div>
+          <HealthyBar pct={healthyPct} />
+        </section>
+      </div>
+
+      <div className="grid">
+        <section className="card glassP attn" style={{ '--d': '.26s' } as CSSProperties}>
+          <div className="head">
+            <div className="tt"><div className="ct">Needs attention</div><div className="cs">{tab === 'run' ? 'Most urgent first' : 'Soonest expiry first'}</div></div>
+            <div className="tabs" role="tablist" aria-label="Attention type">
+              <button role="tab" aria-selected={tab === 'run'} onClick={() => setTab('run')}>Running out</button>
+              <button role="tab" aria-selected={tab === 'exp'} onClick={() => setTab('exp')}>Expiring</button>
+            </div>
+          </div>
+          <div className="rows" key={tab}>
+            {tab === 'run' && d.runningOut.slice(0, 6).map(g => (
+              <div className="arow2" key={g.name}>
+                <span className={'spill ' + g.level}><Pill out={g.level === 'out'} />{g.level === 'out' ? 'Out' : 'Low'}</span>
+                <div className="mid"><div className="nm">{g.name}</div><div className="stt">{fmtQty(g.qty)} {g.unit} left · {paceText(g.qty, g.min, g.unit, g.daily)}</div></div>
+              </div>
+            ))}
+            {tab === 'exp' && d.expiring.map((b, i) => (
+              <div className="arow2" key={i}>
+                <span className={'spill ' + (b.days < 0 ? 'out' : 'low')}><Pill out={b.days < 0} />{b.days < 0 ? 'Expired' : 'Soon'}</span>
+                <div className="mid"><div className="nm">{b.name}</div><div className="stt">{fmtQty(b.qty)} {b.unit} left · {expiresText(b.days)}</div></div>
+              </div>
+            ))}
+            {tab === 'run' && !d.runningOut.length && <div className="arow2"><div className="mid"><div className="stt">Nothing is running out · every ingredient is above its minimum level.</div></div></div>}
+            {tab === 'exp' && !d.expiring.length && <div className="arow2"><div className="mid"><div className="stt">No batches expire in the next 7 days.</div></div></div>}
+          </div>
+          <div className="foot2">
+            <button className="btn btn-dark" style={{ marginLeft: 'auto' }} onClick={() => go('/ingredients')}>Open ingredients</button>
+          </div>
+        </section>
+
+        <div className="sidecol">
+          <section className="card glassP donutCard" style={{ '--d': '.32s' } as CSSProperties}>
+            <div className="ct">Inventory health</div>
+            <div className="cs">All {plural(d.health.total, 'ingredient')}</div>
+            <Donut h={d.health} />
+          </section>
+          <section className="card glassP" style={{ '--d': '.36s' } as CSSProperties}>
+            <div className="ct">Orders to complete</div>
+            <div className="cs">{d.orders.processing ? 'Oldest first · complete them on the Orders page' : 'Every order is completed'}</div>
+            <div style={{ marginTop: 8 }}>
+              {d.orders.list.map(o => (
+                <div className="drow" key={o.id} style={{ cursor: 'pointer' }} onClick={() => go('/orders')}>
+                  <div><div className="dn">{o.no}</div><div className="di">{plural(o.items, 'item')} · {rm(o.total)}</div></div>
+                  <span className="dt">{hm(o.at)}</span>
+                </div>
+              ))}
+              {!d.orders.list.length && <div className="drow"><div className="di">New orders from the till show up here.</div></div>}
+            </div>
+          </section>
+        </div>
       </div>
     </>
   );
@@ -303,7 +413,7 @@ function Donut({ h }: { h: Data['health'] }) {
 const W = 640, H = 232, PADT = 10, PADB = 18, PADL = 48;
 const fmtVU = (v: number) => 'RM ' + (v % 1 ? v.toFixed(1) : v);
 
-function Chart({ chart }: { chart: Data['chart'] }) {
+function Chart({ chart }: { chart: NonNullable<Data['chart']> }) {
   const [per, setPer] = useState<'weekly' | 'monthly'>('weekly');
   const [swap, setSwap] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
