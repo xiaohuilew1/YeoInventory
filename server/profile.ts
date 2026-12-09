@@ -75,9 +75,10 @@ router.get('/', async (req, res) => {
 router.put('/me', only('BO'), async (req, res) => {
   const me: Person = res.locals.user;
   const f = readForm(req.body);
-  // emails used by staff, and by other business owners (an email belongs to one account)
+  // emails used by administrators, and by other business owners (an email belongs to one account;
+  // general staff have no email)
   const [used] = await db.query<any[]>(
-    `SELECT Email AS email, 1 AS staff FROM Administrator UNION ALL SELECT Email, 1 FROM General_Staff
+    `SELECT Email AS email, 1 AS staff FROM Administrator
      UNION ALL SELECT Email, 0 FROM Business_Owner WHERE Business_Owner_ID <> ?`, [me.id]);
   const errors = checkMe(f, used.map(u => ({ email: u.email, staff: !!u.staff })));
   if (hasErrors(errors)) return res.status(400).json({ errors });
