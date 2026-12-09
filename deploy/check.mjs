@@ -28,12 +28,18 @@ try {
   report('API answers through CloudFront', api.status === 200, `HTTP ${api.status}`);
 
   // the session cookie is Secure: it is only issued when the server sees the request as https (CloudFront shim on the server)
-  const reg = await post('/api/auth/register', { rgName: 'Deploy Check', rgEmail: 'deploy.check@example.com', rgPass: 'Dep10y!Check#1' });
+  const pass = 'Dep10y!Check#1';
+  const reg = await post('/api/auth/register', { rgName: 'Deploy Check', rgEmail: 'deploy.check@example.com', rgPass: pass, rgPass2: pass });
   const cookie = (reg.headers.getSetCookie?.() ?? []).map(c => c.split(';')[0]).find(c => c.startsWith('connect.sid='));
+  const sent = reg.status === 200 ? await reg.json() : {};
   report('session cookie is issued', reg.status === 200 && !!cookie, `HTTP ${reg.status}`);
 
-  const code = await post('/api/auth/register/code', { code: '123456' }, cookie);
-  report('session survives the next request (MySQL session store)', code.status === 200, `HTTP ${code.status}`);
+  // the passcode is kept in the session: without SMTP settings the reply carries it (devCode) and it is accepted;
+  // with SMTP it was emailed, so a wrong code must be refused as wrong (not as expired, which would mean a lost session)
+  const code = await post('/api/auth/register/code', { code: sent.devCode ?? '000000' }, cookie);
+  const answer = code.status === 200 ? {} : await code.json().catch(() => ({}));
+  const survived = code.status === 200 || (!sent.devCode && code.status === 400 && !/expired/i.test(answer.error ?? ''));
+  report('session survives the next request (MySQL session store)', survived, `HTTP ${code.status}`);
 } catch (err) {
   report('request failed', false, err.message);
 }
