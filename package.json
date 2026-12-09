@@ -13,7 +13,9 @@
     "start": "tsx server/index.ts",
     "typecheck": "tsc",
     "db:reset": "tsx server/reset.ts",
-    "db:import": "tsx server/import.ts"
+    "db:import": "tsx server/import.ts",
+    "db:tunnel": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/db-tunnel.ps1",
+    "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/deploy.ps1"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

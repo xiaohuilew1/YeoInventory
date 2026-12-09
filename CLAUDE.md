@@ -3,6 +3,16 @@
 A web-based food inventory management system for small Malaysian restaurants (SMEs).
 Demo tenant: **Pang Mamak** kopitiam. Owner: **Pang** (pang@pangmamak.com).
 
+## Project scope: mini project / assignment
+
+This is a mini project for an assignment, not production software. Keep that in mind in everything you do:
+
+- Do not aim for production-grade execution or infrastructure. Choose the simplest thing that works
+  (no high availability, multi-AZ, auto-scaling, WAF, monitoring stacks, IaC frameworks or similar extras unless asked).
+- Keep testing minimal. Do not add many or large tests, test frameworks or CI pipelines, and do not run long or
+  repeated test suites. One quick smoke check of what you changed is enough, so the project stays light and runs fast.
+- Keep every command, build and verification short. Ask before doing anything heavy, slow or expensive.
+
 ## Source of truth: the design/ folder
 
 `design/` contains 7 finished high-fidelity HTML mockups. They are the UI spec —
@@ -66,3 +76,6 @@ against a real backend.
 
 - Do NOT seed demo data. Every page loads 100% from the database and starts
   empty, with a proper empty state. Data only enters through the UI.
+- Deploying to the cloud: the flow is local change → commit → GitHub → `npm run deploy`
+  (the server pulls from GitHub). Read README.md first, and never push, deploy or change
+  AWS without the owner's approval. Never commit secrets (this repository is public).

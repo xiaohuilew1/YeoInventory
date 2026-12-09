@@ -1,0 +1,2 @@
+# keep shell scripts LF so they run on the Linux server even when the repo is checked out on Windows
+*.sh text eol=lf

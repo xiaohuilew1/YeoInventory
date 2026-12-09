@@ -1,0 +1,53 @@
+{
+  "CallerReference": "__CALLER_REFERENCE__",
+  "Comment": "Yeo Inventory - HTTPS front door for the EC2 app",
+  "Enabled": true,
+  "HttpVersion": "http2and3",
+  "IsIPV6Enabled": true,
+  "Origins": {
+    "Quantity": 1,
+    "Items": [
+      {
+        "Id": "yeo-ec2",
+        "DomainName": "__EC2_PUBLIC_DNS__",
+        "CustomOriginConfig": {
+          "HTTPPort": 4000,
+          "HTTPSPort": 443,
+          "OriginProtocolPolicy": "http-only",
+          "OriginSslProtocols": { "Quantity": 1, "Items": [ "TLSv1.2" ] },
+          "OriginReadTimeout": 30,
+          "OriginKeepaliveTimeout": 5
+        }
+      }
+    ]
+  },
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "yeo-ec2",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "AllowedMethods": {
+      "Quantity": 7,
+      "Items": [ "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE" ],
+      "CachedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ] }
+    },
+    "Compress": true,
+    "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+    "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+  },
+  "CacheBehaviors": {
+    "Quantity": 1,
+    "Items": [
+      {
+        "PathPattern": "/assets/*",
+        "TargetOriginId": "yeo-ec2",
+        "ViewerProtocolPolicy": "redirect-to-https",
+        "AllowedMethods": {
+          "Quantity": 2,
+          "Items": [ "GET", "HEAD" ],
+          "CachedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ] }
+        },
+        "Compress": true,
+        "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
+      }
+    ]
+  }
+}
