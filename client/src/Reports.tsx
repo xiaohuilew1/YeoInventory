@@ -1,14 +1,14 @@
-// Reports & analytics: the period analytics page and the "Get a report" builder with the A4 report paper.
+// Reports & analytics (business owner and administrators): the period analytics page, the saved reports and the
+// A4 report paper. Weekly, monthly and yearly reports are filed by the system after each period ends; the business
+// owner generates date range reports and adds remarks. Reports are never deleted.
 // Markup, CSS and copy follow design/reports.html; every number comes from the API (real SQL over your data).
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, go, pageZoom, User } from './api';
+import { go, pageZoom, User } from './api';
 import { call, rm, useModal, useToast, Count, Icon, P, AiBody, niceMax } from './ui';
 import { fmtQty } from '../../shared/ingredients';
-import type { ReportType, PeriodType } from '../../shared/codes';
-import {
-  MONTH_NAMES, todayIso, addDays, daysIn, fmtD, rangeLabel, weekOf, weekMonday, weeksInYear, weekLabel, rangeError,
-} from '../../shared/reports';
+import { REPORT_TYPE, PERIOD_TYPE, type ReportType, type PeriodType } from '../../shared/codes';
+import { MONTH_NAMES, todayIso, addDays, daysIn, fmtD, rangeLabel, weekOf, weekLabel, rangeError } from '../../shared/reports';
 import { repBiz, repInv, repExc, Ctx } from './reportPaper';
 
 type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; closing: number };
@@ -21,8 +21,9 @@ type Analytics = {
   insight: { usage: number; wastage: number; orders: number; topReason: string | null; atRisk: number };
 };
 type Period = 'daily' | 'weekly' | 'monthly' | 'yearly';
-// a report to open: its type and period (the words the database stores) with its dates and what the paper calls it
-type Report = { type: ReportType; period: PeriodType; from: string; to: string; label: string; suffix: string };
+// a saved report (Report row): R000001, its type, its period, its dates and when it was generated
+type Row = { id: string; type: ReportType; period: PeriodType; start: string; end: string; generatedAt: string; hasRemark: boolean };
+type Opened = { id: string; type: ReportType; label: string; paper: string; remark: string };
 
 // call the reports API
 const send = (method: string, path: string, body?: object) => call('/api/reports', method, path, body);
@@ -49,17 +50,26 @@ function periodLabel(p: Period, a: Analytics) {
   return a.from.slice(0, 4) + ' to date';
 }
 
+// what a report's period is called: "Week 48 · 23 – 29 Nov 2026", "November 2026", "2025, full year", "1 Nov 2026 to 30 Nov 2026 (30 days)"
+function reportLabel(r: { period: PeriodType; start: string; end: string }) {
+  const y = Number(r.start.slice(0, 4));
+  if (r.period === 'Weekly') { const w = weekOf(r.start); return `${weekLabel(w.year, w.week)} ${w.year}`; }
+  if (r.period === 'Monthly') return `${MONTH_NAMES[Number(r.start.slice(5, 7)) - 1]} ${y}`;
+  if (r.period === 'Yearly') return `${y}, full year`;
+  return `${fmtD(r.start)} to ${fmtD(r.end)} (${daysIn(r.start, r.end)} days)`;
+}
+
 // 2 to 3 advisory sentences for the analytics card, from the period's real numbers
 function pageInsight(i: Analytics['insight'], p: Period) {
   const when = PER_TEXT[p].when, s: string[] = [];
   s.push(i.orders
-    ? `Ingredient usage ${when} came to ${rm(i.usage)} across ${i.orders} completed order${i.orders === 1 ? '' : 's'}.`
-    : `No completed orders ${when} yet, so no stock was used by sales.`);
+    ? `Ingredient usage ${when} came to ${rm(i.usage)} across ${i.orders} order${i.orders === 1 ? '' : 's'}.`
+    : `No orders ${when} yet, so no stock was used by sales.`);
   s.push(i.wastage
     ? `Wastage was ${rm(i.wastage)}${i.usage ? ` (${(i.wastage / i.usage * 100).toFixed(1)}% of usage)` : ''}${i.topReason ? `, mostly ${i.topReason.toLowerCase()}` : ''}.`
     : 'No wastage was recorded.');
   s.push(i.atRisk
-    ? `${i.atRisk} ingredient${i.atRisk === 1 ? ' is' : 's are'} low or out of stock · check the restock suggestions.`
+    ? `${i.atRisk} ingredient${i.atRisk === 1 ? ' is' : 's are'} low or out of stock · check the purchase orders.`
     : 'Every ingredient is above its minimum level.');
   return s.join(' ');
 }
@@ -67,19 +77,23 @@ function pageInsight(i: Analytics['insight'], p: Period) {
 export default function Reports({ me }: { me: User }) {
   const [period, setPeriod] = useState<Period>('weekly');
   const [a, setA] = useState<Analytics | null>(null);
+  const [list, setList] = useState<Row[] | null>(null);
   const modal = useModal<'report'>();
   const { toast, el: toastEl } = useToast(2800);
-  const [report, setReport] = useState<Report | null>(null);
-  const [paper, setPaper] = useState('');
-  const [isOwner, setIsOwner] = useState(false);
+  const [open, setOpen] = useState<Opened | null>(null);
   const [remark, setRemark] = useState('');
-  const [reportId, setReportId] = useState(''); // the Report row the open report is saved as (R0001 …)
+  const isOwner = me.kind === 'BO';
 
-  // load the signed-in user, then the analytics for the chosen period
+  // the analytics for the chosen period, and the saved reports
   useEffect(() => { send('GET', '/analytics?period=' + period).then(r => { if (r.ok) setA(r.data); }); }, [period]);
+  async function loadList() {
+    const r = await send('GET', '/list');
+    if (r.ok) setList(r.data.reports);
+  }
+  useEffect(() => { loadList(); }, []);
 
   // entrance animation once the page has its data
-  const ready = !!(me && a);
+  const ready = !!(a && list);
   useEffect(() => {
     if (!ready) return;
     document.documentElement.classList.add('anim');
@@ -94,37 +108,38 @@ export default function Reports({ me }: { me: User }) {
     return () => document.removeEventListener('keydown', onKey);
   });
 
-  if (!a) return null;
+  if (!a || !list) return null;
 
-  // open a report: the API generates it (saved as a Report row with its AI insight) and sends the numbers
-  async function openReport(rep: Report, keepOpen = false) {
-    const r = await send('GET', `/report?type=${encodeURIComponent(rep.type)}&period=${encodeURIComponent(rep.period)}&from=${rep.from}&to=${rep.to}`);
+  // open a saved report: its figures, letterhead, insight and remark, drawn as the A4 paper
+  async function openReport(id: string, keepOpen = false) {
+    const r = await send('GET', '/' + id);
     if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
-    const today = todayIso(), to = r.data.to as string; // a period still running ends today
-    const ctx: Ctx = { per: rep.label, company: r.data.company, remark: r.data.remark, insight: r.data.insight ?? '', generatedOn: fmtD(to < today ? addDays(to, 1) : today, true) };
-    setPaper('<div class="paper">' + (rep.type === 'Business Performance' ? repBiz(r.data.data, ctx) : rep.type === 'Inventory Health' ? repInv(r.data.data, ctx) : repExc(r.data.data, ctx)) + '</div>');
-    setReport(rep);
-    setReportId(r.data.reportId);
-    setIsOwner(r.data.isOwner);
+    const rep = r.data.report as { id: string; type: ReportType; period: PeriodType; from: string; to: string; generated: string };
+    const label = reportLabel({ period: rep.period, start: rep.from, end: rep.to });
+    const ctx: Ctx = { per: label, company: r.data.company, remark: r.data.remark, insight: r.data.insight ?? '', generatedOn: fmtD(rep.generated.slice(0, 10), true) };
+    const body = rep.type === 'Business Performance' ? repBiz(r.data.data, ctx) : rep.type === 'Inventory Health' ? repInv(r.data.data, ctx) : repExc(r.data.data, ctx);
+    setOpen({ id: rep.id, type: rep.type, label, paper: '<div class="paper">' + body + '</div>', remark: r.data.remark?.text ?? '' });
     if (!keepOpen) { setRemark(r.data.remark?.text ?? ''); modal.open('report'); }
   }
 
-  // save the owner's remark, then show it on the report
+  // the business owner saves a remark (up to 500 characters), then it shows on the report
   async function saveRemark() {
-    if (!report) return;
+    if (!open) return;
     const text = remark.trim();
     if (!text) return toast('Write a remark first · it will be printed on the report', 'err');
     if (text.length > 500) return toast('Keep the remark to 500 characters or fewer', 'err');
-    const r = await send('PUT', '/remark', { reportId, remark: text });
+    const r = await send('PUT', `/${open.id}/remark`, { remark: text });
     if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
-    await openReport(report, true);
-    toast('Remark saved · it now appears on the report');
+    await openReport(open.id, true);
+    await loadList();
+    toast(r.data.message);
   }
 
-  // "Open the wastage report" chip: this week's wastage exceptions
-  function openThisWeek(type: ReportType) {
-    const w = weekOf(todayIso()), from = weekMonday(w.year, w.week);
-    openReport({ type, period: 'Weekly', from, to: addDays(from, 6), label: `${weekLabel(w.year, w.week)} ${w.year}`, suffix: `Week ${w.week} · ${w.year}` });
+  // "Open the wastage report" chip: the latest saved wastage report
+  function openLatest(type: ReportType) {
+    const latest = list!.find(x => x.type === type);
+    if (latest) openReport(latest.id);
+    else toast(`No ${type.toLowerCase()} report yet · the system files one after each week with data ends`, 'nt');
   }
 
   const bmax = Math.max(1, ...a.bars.map(b => b.v)) * 1.08;
@@ -153,19 +168,19 @@ export default function Reports({ me }: { me: User }) {
       {/* tiles */}
       <div className="tiles">
         <div className="tile glassP" style={{ '--d': '.04s' } as CSSProperties}><div className="l">Inventory valuation</div><div className="v num"><Count to={a.tiles.valuation} ms={1400} format={rm0} /></div><div className="s">current stock × unit cost</div></div>
-        <div className="tile glassP" style={{ '--d': '.1s' } as CSSProperties}><div className="l">At-risk items</div><div className="v red num">{a.tiles.atRisk}</div><div className="s">low, critical, or out of stock</div></div>
-        <div className="tile glassP" style={{ '--d': '.16s' } as CSSProperties}><div className="l">Wastage this period</div><div className="v amber num"><Count key={period} to={a.tiles.wastage} ms={700} format={rm} /></div><div className="s">expired or spoiled stock</div></div>
-        <div className="tile glassP" style={{ '--d': '.22s' } as CSSProperties}><div className="l">Open PO value</div><div className="v num">{rm(a.tiles.openPo)}</div><div className="s">confirmed, awaiting delivery</div></div>
+        <div className="tile glassP" style={{ '--d': '.1s' } as CSSProperties}><div className="l">At-risk items</div><div className="v red num">{a.tiles.atRisk}</div><div className="s">at or below their minimum level</div></div>
+        <div className="tile glassP" style={{ '--d': '.16s' } as CSSProperties}><div className="l">Wastage this period</div><div className="v amber num"><Count key={period} to={a.tiles.wastage} ms={700} format={rm} /></div><div className="s">stock removed as wastage</div></div>
+        <div className="tile glassP" style={{ '--d': '.22s' } as CSSProperties}><div className="l">Open PO value</div><div className="v num">{rm(a.tiles.openPo)}</div><div className="s">approved, awaiting delivery</div></div>
       </div>
 
       <div className="grid">
-        {/* AI insights (rule-based, from the numbers above) */}
+        {/* AI insights (from the numbers above) */}
         <section className="card ai" style={{ '--d': '.28s', padding: 1 } as CSSProperties}>
           <div className="inner">
             <div className="ahd"><h2>AI insights</h2><span className="gbadge">Generated from your data</span></div>
             <AiBody text={pageInsight(a.insight, period)} chips={[
-              ['See restock suggestions', () => { go('/suppliers'); }],
-              ['Open the wastage report', () => openThisWeek('Wastage Exceptions')],
+              ['See purchase orders', () => { go('/suppliers'); }],
+              ['Open the wastage report', () => openLatest('Wastage Exceptions')],
               ['Check ingredient stock', () => { go('/ingredients'); }],
             ]} />
             <div className="foot">Advisory only · all stock decisions remain with staff.</div>
@@ -207,33 +222,33 @@ export default function Reports({ me }: { me: User }) {
           <div className="notel">Figures from the stock movement log, aggregated for the selected period.</div>
         </section>
 
-        {/* get a report */}
-        <Builder firstYear={a.firstYear} open={openReport} />
+        {/* saved reports, and a date range report for the business owner */}
+        <ReportList list={list} isOwner={isOwner} open={id => openReport(id)} created={async id => { await loadList(); await openReport(id); }} />
       </div>
 
       {/* the report paper */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
-        {modal.name === 'report' && report && (
+        {modal.name === 'report' && open && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="repT" style={{ width: 'min(680px,100%)', maxHeight: 'calc(100svh - 56px)', overflow: 'auto', textAlign: 'left' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-              <div><h3 id="repT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>{report.type} report</h3>
-                <div style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 3 }}>As it will be downloaded or emailed</div></div>
+              <div><h3 id="repT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>{open.type} report</h3>
+                <div style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 3 }}>{open.id} · {open.label}</div></div>
               <button className="x2" aria-label="Close" onClick={modal.close} style={{ marginLeft: 'auto', width: 30, height: 30, flexShrink: 0, border: 'none', background: 'var(--chip)', borderRadius: 99, cursor: 'pointer', color: 'var(--ink2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Icon d={P.x} size={13} w={1.6} />
               </button>
             </div>
             <div className="pdfbar" style={{ marginTop: 12 }}>
               <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4zM9.5 1.5V5H13" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }} /></svg>
-              <span className="num">{report.type} - {report.suffix.replace(/·/g, '-')}.pdf</span><span style={{ marginLeft: 'auto' }}>1 page · A4</span>
+              <span className="num">{open.type} {open.id}.pdf</span><span style={{ marginLeft: 'auto' }}>A4</span>
             </div>
-            <div id="repPaper" dangerouslySetInnerHTML={{ __html: paper }} />
+            <div id="repPaper" dangerouslySetInnerHTML={{ __html: open.paper }} />
             {isOwner && <>
-              <label className="flbl" htmlFor="repRemark" style={{ marginTop: 14 }}>Owner’s remark</label>
+              <label className="flbl" htmlFor="repRemark" style={{ marginTop: 14 }}>Owner’s remark <span style={{ fontWeight: 400, color: 'var(--ink3)' }}>· {remark.length} / 500</span></label>
               <textarea className="fta" id="repRemark" rows={2} maxLength={500} placeholder="e.g. Reviewed · cut the milk order from next week and recheck in December."
                 value={remark} onChange={e => setRemark(e.target.value)} />
             </>}
             <div className="dbtns" style={{ marginTop: 14 }}>
-              {isOwner && <button className="btn btn-ghost" onClick={saveRemark}>Save remark</button>}
+              {isOwner && <button className="btn btn-ghost" disabled={remark.trim() === open.remark} onClick={saveRemark}>Save remark</button>}
               <button className="btn btn-ghost" onClick={() => window.print()}>Download PDF</button>
               <button className="btn btn-dark" onClick={modal.close}>Close</button>
             </div>
@@ -324,108 +339,102 @@ function Trend({ trend }: { trend: Analytics['trend'] }) {
   );
 }
 
-// ---------- "Get a report": type, period and the View report button ----------
+// ---------- saved reports: the list with its filters, and a date range report (business owner) ----------
 
-function Builder({ firstYear, open }: { firstYear: number; open: (r: Report) => Promise<void> }) {
-  const today = todayIso(), thisWeek = weekOf(today), thisYear = Number(today.slice(0, 4));
+const TYPES: [ReportType, string, string, string][] = [
+  ['Business Performance', 'Business performance', 'Orders, quantity sold per dish, category share and total sales', 'M2 13.5h12M3.8 13V8.4M8 13V3.6M12.2 13V6.4'],
+  ['Inventory Health', 'Inventory health', 'Opening, in, out and closing stock per ingredient, and what orders used', 'M13.5 5.3 8 2.5 2.5 5.3v5.4L8 13.5l5.5-2.8V5.3zM2.5 5.3 8 8.1l5.5-2.8M8 8.1v5.4'],
+  ['Wastage Exceptions', 'Wastage exceptions', 'Wasted quantity per ingredient, by reason', 'M8 2.2 14.5 13H1.5zM8 6.6v3M8 11.8v.2'],
+];
+
+function ReportList({ list, isOwner, open, created }: { list: Row[]; isOwner: boolean; open: (id: string) => void; created: (id: string) => Promise<void> }) {
+  const today = todayIso();
+  const [filter, setFilter] = useState({ type: 'all', period: 'all', from: '', to: '' });
   const [type, setType] = useState<ReportType>('Business Performance');
-  const [mode, setMode] = useState<'weekly' | 'monthly' | 'yearly' | 'custom'>('weekly');
-  const [year, setYear] = useState(thisYear);
-  const [week, setWeek] = useState(thisWeek.week);
-  const [month, setMonth] = useState(Number(today.slice(5, 7)));
-  const [from, setFrom] = useState(addDays(today, -7));
+  const [from, setFrom] = useState(addDays(today, -6));
   const [to, setTo] = useState(today);
-  const [err, setErr] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
-  // every year since the company joined; every week of the chosen year (this year: up to this week)
-  const years = Array.from({ length: thisYear - Math.min(firstYear, thisYear) + 1 }, (_, i) => thisYear - i);
-  const lastWeek = year < thisWeek.year ? weeksInYear(year) : thisWeek.week;
-  const weeks = Array.from({ length: lastWeek }, (_, i) => lastWeek - i);
-  const lastMonth = year < thisYear ? 12 : Number(today.slice(5, 7));
-  const months = Array.from({ length: lastMonth }, (_, i) => lastMonth - i);
+  // the reports that pass the type, period and generated-date filters
+  const rows = list.filter(r => (filter.type === 'all' || r.type === filter.type) && (filter.period === 'all' || r.period === filter.period)
+    && (!filter.from || r.generatedAt.slice(0, 10) >= filter.from) && (!filter.to || r.generatedAt.slice(0, 10) <= filter.to));
 
-  // a new year: jump to its latest week and month
-  function pickYear(y: number) {
-    setYear(y);
-    setWeek(y < thisWeek.year ? weeksInYear(y) : thisWeek.week);
-    setMonth(y < thisYear ? 12 : Number(today.slice(5, 7)));
-  }
-
-  // the chosen period as dates, a label for the paper and a key for the remark
-  function period(): Report | null {
-    if (mode === 'weekly') {
-      const f = weekMonday(year, week);
-      return { type, period: 'Weekly', from: f, to: addDays(f, 6), label: `${weekLabel(year, week)} ${year}`, suffix: `Week ${week} · ${year}` };
-    }
-    if (mode === 'monthly') {
-      const f = `${year}-${String(month).padStart(2, '0')}-01`, t = addDays(month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`, -1);
-      return { type, period: 'Monthly', from: f, to: t, label: `${MONTH_NAMES[month - 1]} ${year}`, suffix: `${MONTH_NAMES[month - 1]} ${year}` };
-    }
-    if (mode === 'yearly') return { type, period: 'Yearly', from: `${year}-01-01`, to: `${year}-12-31`, label: `${year}, full year`, suffix: String(year) };
-    const e = rangeError(from, to, todayIso());
-    setErr(e);
-    if (e) return null;
-    return { type, period: 'Date Range', from, to, label: `${fmtD(from)} – ${fmtD(to)} (${daysIn(from, to)} days)`, suffix: `${fmtD(from)} – ${fmtD(to)}` };
-  }
-
-  async function viewReport() {
-    const p = period();
-    if (!p) return;
+  // generate a date range report: both dates, in order, not after today, at most 366 days
+  async function generate() {
+    const e = rangeError(from, to, today);
+    if (e) return setErrors({ gTo: e });
+    setErrors({});
     setBusy(true);
-    await open(p);
+    const r = await send('POST', '', { type, from, to });
     setBusy(false);
+    if (!r.ok) return setErrors(r.data.errors ?? { gAll: r.data.error || 'Something went wrong. Try again.' });
+    await created(r.data.id);
   }
-
-  const TYPES: [ReportType, string, string, string][] = [
-    ['Business Performance', 'Business performance', 'Sales, gross margin and your best and weakest dishes', 'M2 13.5h12M3.8 13V8.4M8 13V3.6M12.2 13V6.4'],
-    ['Inventory Health', 'Inventory health', 'Stock value, movement and whether the stockroom is under control', 'M13.5 5.3 8 2.5 2.5 5.3v5.4L8 13.5l5.5-2.8V5.3zM2.5 5.3 8 8.1l5.5-2.8M8 8.1v5.4'],
-    ['Wastage Exceptions', 'Wastage exceptions', 'Every loss event, its reason, and the action recommended', 'M8 2.2 14.5 13H1.5zM8 6.6v3M8 11.8v.2'],
-  ];
+  const err = errors.gType || errors.gFrom || errors.gTo || errors.gAll;
 
   return (
     <section className="card glassP repCard" style={{ '--d': '.52s' } as CSSProperties}>
-      <h2>Get a report</h2>
-      <div className="cs">Pick a report and a period. Reports are computed automatically at 12:00 AM (daily, weekly, monthly and yearly) and past periods are filed on each rollover.</div>
-      <div className="rtypes">
-        {TYPES.map(([key, name, sub, d]) => (
-          <button key={key} type="button" className="rtype" aria-pressed={type === key} onClick={() => setType(key)}>
-            <span className="ric"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d={d} style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }} /></svg></span>
-            <b>{name}</b>
-            <span>{sub}</span>
-          </button>
-        ))}
-      </div>
-      <div className="pside">
-        <div className="pseg" role="group" aria-label="Report period">
-          {([['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly'], ['custom', 'Date range']] as const).map(([key, label]) => (
-            <button key={key} type="button" aria-pressed={mode === key} onClick={() => { setMode(key); setErr(''); }}>{label}</button>
+      <h2>Reports</h2>
+      <div className="cs">Weekly, monthly and yearly reports are filed by the system at 12:00 AM after each period ends, for every period with data. Reports are kept for good · they are never deleted.</div>
+
+      {isOwner && <>
+        <div className="sechd2" style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink2)', margin: '16px 0 8px' }}>Generate a date range report</div>
+        <div className="rtypes">
+          {TYPES.map(([key, name, sub, d]) => (
+            <button key={key} type="button" className="rtype" aria-pressed={type === key} onClick={() => { setType(key); setErrors({}); }}>
+              <span className="ric"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d={d} style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }} /></svg></span>
+              <b>{name}</b>
+              <span>{sub}</span>
+            </button>
           ))}
         </div>
         <div className="genrows">
-          {mode !== 'custom' && (
-            <div className="gr"><label className="flbl" htmlFor="genYear">Year</label>
-              <select className="fldx" id="genYear" value={year} onChange={e => pickYear(Number(e.target.value))}>{years.map(y => <option key={y} value={y}>{y}</option>)}</select></div>
-          )}
-          {mode === 'monthly' && (
-            <div className="gr"><label className="flbl" htmlFor="genMonth">Month</label>
-              <select className="fldx" id="genMonth" value={month} onChange={e => setMonth(Number(e.target.value))}>{months.map(m => <option key={m} value={m}>{MONTH_NAMES[m - 1]}</option>)}</select></div>
-          )}
-          {mode === 'weekly' && (
-            <div className="gr"><label className="flbl" htmlFor="genWeek">Week</label>
-              <select className="fldx" id="genWeek" value={week} onChange={e => setWeek(Number(e.target.value))}>{weeks.map(w => <option key={w} value={w}>{weekLabel(year, w)}</option>)}</select></div>
-          )}
-          {mode === 'custom' && <>
-            <div className="gr"><label className="flbl" htmlFor="genFrom">From</label><input type="date" className="fdate" id="genFrom" value={from} max={today} onChange={e => setFrom(e.target.value)} /></div>
-            <div className="gr"><label className="flbl" htmlFor="genTo">To</label><input type="date" className="fdate" id="genTo" value={to} max={today} onChange={e => setTo(e.target.value)} /></div>
-          </>}
+          <div className="gr"><label className="flbl" htmlFor="genFrom">Start date</label><input type="date" className="fdate" id="genFrom" value={from} max={today} onChange={e => { setFrom(e.target.value); setErrors({}); }} /></div>
+          <div className="gr"><label className="flbl" htmlFor="genTo">End date</label><input type="date" className="fdate" id="genTo" value={to} max={today} onChange={e => { setTo(e.target.value); setErrors({}); }} /></div>
           <div className="gr gobtn">
-            <button className="btn btn-dark" style={{ width: '100%', padding: '12px 24px' }} disabled={busy} onClick={viewReport}>
-              {busy ? <><span className="spinner" aria-hidden="true" />Opening…</> : 'View report →'}
+            <button className="btn btn-dark" style={{ width: '100%', padding: '12px 24px' }} disabled={busy} onClick={generate}>
+              {busy ? <><span className="spinner" aria-hidden="true" />Generating…</> : 'Generate report →'}
             </button>
           </div>
         </div>
         <div style={{ display: err ? 'block' : 'none', fontSize: 11, color: 'var(--red)', fontWeight: 600, margin: '8px 4px 0' }}>{err}</div>
+      </>}
+
+      <div className="sechd2" style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink2)', margin: '20px 0 8px' }}>Saved reports</div>
+      <div className="genrows" style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))', marginTop: 0 }}>
+        <div className="gr"><label className="flbl" htmlFor="fType">Report type</label>
+          <select className="fldx" id="fType" value={filter.type} onChange={e => setFilter({ ...filter, type: e.target.value })}>
+            <option value="all">All types</option>{REPORT_TYPE.map(t => <option key={t}>{t}</option>)}
+          </select></div>
+        <div className="gr"><label className="flbl" htmlFor="fPeriod">Period</label>
+          <select className="fldx" id="fPeriod" value={filter.period} onChange={e => setFilter({ ...filter, period: e.target.value })}>
+            <option value="all">All periods</option>{PERIOD_TYPE.map(t => <option key={t}>{t}</option>)}
+          </select></div>
+        <div className="gr"><label className="flbl" htmlFor="fFrom">Generated from</label><input type="date" className="fdate" id="fFrom" value={filter.from} max={today} onChange={e => setFilter({ ...filter, from: e.target.value })} /></div>
+        <div className="gr"><label className="flbl" htmlFor="fTo">Generated to</label><input type="date" className="fdate" id="fTo" value={filter.to} max={today} onChange={e => setFilter({ ...filter, to: e.target.value })} /></div>
+      </div>
+      <div className="tblwrap" style={{ marginTop: 12 }}>
+        <table aria-label="Saved reports">
+          <thead><tr><th>Report</th><th>Type</th><th>Period</th><th>Covers</th><th>Generated</th><th style={{ textAlign: 'right' }}>Open</th></tr></thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.id}>
+                <td className="num" style={{ fontWeight: 600 }}>{r.id}{r.hasRemark && <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--ink3)', fontWeight: 400 }}>· remark</span>}</td>
+                <td>{r.type}</td>
+                <td>{r.period}</td>
+                <td>{reportLabel(r)}</td>
+                <td className="num">{fmtD(r.generatedAt.slice(0, 10))} · {r.generatedAt.slice(11, 16)}</td>
+                <td style={{ textAlign: 'right' }}><button className="btn btn-ghost" style={{ padding: '7px 14px', fontSize: 13 }} onClick={() => open(r.id)}>View report</button></td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr><td colSpan={6} style={{ fontWeight: 400, color: 'var(--ink3)', whiteSpace: 'normal' }}>
+                {list.length ? 'No reports found · try other filters.' : 'No reports yet · the first weekly reports are filed after a week with orders or stock movements ends.'}
+              </td></tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </section>
   );

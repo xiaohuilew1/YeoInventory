@@ -170,7 +170,9 @@ export function repBiz(d: BizData, c: Ctx) {
 
 // ---------- Inventory health ----------
 
-const REASON_COLOURS: Record<string, string> = { Expired: '#b3382f', Spoiled: '#2e75b6', 'Over-preparation': '#c9a227', Damaged: '#8a5a2b', Spilled: '#6b4e8e' };
+const REASON_COLOURS: Record<string, string> = {
+  Expired: '#b3382f', Spoiled: '#2e75b6', Spilled: '#6b4e8e', Damaged: '#8a5a2b', 'Preparation error': '#c9a227', 'Staff meal': '#3a7d44', Others: '#1f3864',
+};
 
 // one row of the movement table
 export const moveRow = (g: Move, r = 'r') => '<tr><td>' + esc(g.name) + '</td><td class="' + r + '">' + qty(g.opening, g.unit) + '</td><td class="' + r + '">' + qty(g.received, g.unit)
@@ -216,12 +218,16 @@ export function repInv(d: InvData, c: Ctx) {
 // ---------- Wastage exceptions ----------
 
 
+// how many wastage events of an ingredient had a reason
+const eventsFor = (r: Repeat, reason: string) => r.counts.find(x => x.n === reason)?.v ?? 0;
+
 // the recommended action for an ingredient that keeps being wasted (criteria from the mock's definition table)
 function action(r: Repeat) {
-  if (r.events >= 4 && r.expired * 2 >= r.events) return '<span class="apill r"><i></i>Reduce order size</span>';
-  if (r.spoiled >= 3) return '<span class="apill b"><i></i>Review storage temp</span>';
-  if (r.damaged >= 2) return '<span class="apill a"><i></i>Raise with supplier</span>';
-  if (r.expired >= 2) return '<span class="apill a"><i></i>Switch to smaller packs</span>';
+  const expired = eventsFor(r, 'Expired'), spoiled = eventsFor(r, 'Spoiled'), damaged = eventsFor(r, 'Damaged');
+  if (r.events >= 4 && expired * 2 >= r.events) return '<span class="apill r"><i></i>Reduce order size</span>';
+  if (spoiled >= 3) return '<span class="apill b"><i></i>Review storage temp</span>';
+  if (damaged >= 2) return '<span class="apill a"><i></i>Raise with supplier</span>';
+  if (expired >= 2) return '<span class="apill a"><i></i>Switch to smaller packs</span>';
   return '<span class="apill n"><i></i>Watch · no action yet</span>';
 }
 
@@ -245,13 +251,19 @@ export function repExc(d: ExcData, c: Ctx) {
     + d.events.map(e => '<tr><td>' + fmtD(e.at).split(' ').slice(0, 2).join(' ') + '</td><td>' + esc(e.name) + '</td><td class="r">' + qty(e.qty, e.unit) + '</td><td>' + esc(e.reason) + '</td><td>' + esc(e.who.split(' ')[0]) + '</td><td class="r">' + fmtRM(e.value) + '</td></tr>').join('')
     + '<tr class="tot"><td colspan="5">Total · ' + c.per + ', ' + plural(d.events.length, 'event') + '</td><td class="r">' + fmtRM(d.total) + '</td></tr>'
     + '</tbody></table>'
+    + '<div class="sechd">Wasted quantity by ingredient and reason</div>'
+    + '<table class="ptab2"><thead><tr><th>Ingredient</th><th class="r">Wasted</th><th>By reason</th><th class="r">Events</th><th class="r">Value (RM)</th></tr></thead><tbody>'
+    + (d.quantities.map(q => '<tr><td>' + esc(q.n) + '</td><td class="r">' + qty(q.qty, q.unit) + '</td><td>'
+      + q.reasons.map(x => esc(x.n) + ' ' + qty(x.v, q.unit)).join(' · ') + '</td><td class="r">' + q.events + '</td><td class="r">' + fmtRM(q.value) + '</td></tr>').join('')
+      || '<tr><td colspan="5">Nothing was wasted in this period.</td></tr>')
+    + '</tbody></table>'
     + '<div class="sechd">Value lost by reason</div>'
     + chartBox('Share of ' + rm(d.total) + ' lost · ' + c.per, 'Every wastage event grouped by the reason recorded · ' + plural(d.reasons.length, 'reason'), pieChart(d.reasons.map(x => ({ ...x, c: REASON_COLOURS[x.n] }))))
     + '<div class="sechd">Value lost by ingredient</div>'
     + chartBox('Wastage value per ingredient (RM)', 'All ' + plural(d.ingredients.length, 'ingredient') + ' with recorded losses, ranked highest to lowest', barChart(d.ingredients))
     + '<div class="sechd">Repeat wastage · action required</div>'
     + '<table class="ptab2"><thead><tr><th>#</th><th>Ingredient</th><th class="r">Events</th><th class="r">Value lost</th><th>Primary reason</th><th>Recommended action</th></tr></thead><tbody>'
-    + (d.repeat.map((r, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(r.n) + '</td><td class="r">' + r.events + '</td><td class="r">' + rm(r.value) + '</td><td>' + esc(r.reasons.slice(0, 2).join(' · ')) + '</td><td>' + action(r) + '</td></tr>').join('')
+    + (d.repeat.map((r, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(r.n) + '</td><td class="r">' + r.events + '</td><td class="r">' + rm(r.value) + '</td><td>' + esc(r.counts.slice(0, 2).map(x => x.n).join(' · ')) + '</td><td>' + action(r) + '</td></tr>').join('')
       || '<tr><td colspan="6">No ingredient was wasted more than once in this period.</td></tr>')
     + '</tbody></table>'
     + '<div class="sechd">Recommended actions · definition</div>'

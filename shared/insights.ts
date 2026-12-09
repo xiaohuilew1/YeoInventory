@@ -12,8 +12,12 @@ export type InvData = {
   movement: Move[]; usage: Slice[]; categories: Slice[]; reasons: Slice[];
 };
 export type WasteEvent = { at: string; name: string; unit: string; qty: number; reason: string; who: string; value: number };
-export type Repeat = { n: string; events: number; value: number; reasons: string[]; expired: number; spoiled: number; damaged: number };
-export type ExcData = { events: WasteEvent[]; total: number; usedValue: number; byTime: Slice[]; byTimeUnit: string; reasons: Slice[]; ingredients: Slice[]; repeat: Repeat[] };
+// the wasted quantity of one ingredient: in total, split by reason (quantities), and how many events per reason (counts)
+export type Repeat = { n: string; unit: string; qty: number; value: number; events: number; reasons: Slice[]; counts: Slice[] };
+export type ExcData = {
+  events: WasteEvent[]; total: number; usedValue: number; byTime: Slice[]; byTimeUnit: string; reasons: Slice[]; ingredients: Slice[];
+  quantities: Repeat[]; repeat: Repeat[];
+};
 
 // small helpers (the same as the report paper's)
 export const esc = (s: unknown) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
