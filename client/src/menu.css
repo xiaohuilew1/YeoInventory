@@ -217,6 +217,9 @@ html[data-theme="dark"] .fpop{background:#24252c}
 .overlay.open{background:rgba(10,11,14,.3);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .modal{width:min(560px,100%);max-height:calc(100svh - 64px);overflow:auto;background:#f2f3f6;border:1px solid var(--pborder);border-radius:20px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);opacity:0;transform:scale(.95) translateY(16px);transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1)}
 .overlay.open .modal{opacity:1;transform:none}
+/* a popup over the open popup (a new ingredient, menu categories): above it, a little narrower */
+.overlay.sub{z-index:105;outline:none}
+.overlay.sub .modal{width:min(500px,100%)}
 .modal .mh{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 14px;border-bottom:1px solid var(--hair)}
 .modal .mh h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
 .modal .mh .ms{font-size:11px;color:var(--ink3);margin-top:3px}
@@ -239,6 +242,10 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .clist button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
 .clist button:hover{background:var(--chip)}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
+.clist .ghd{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);padding:7px 10px 3px}
+/* the last line of an ingredient list: add the typed name as a new ingredient (stays in view while the list scrolls) */
+.clist .newing{position:sticky;bottom:-4px;margin-top:4px;border-top:1px solid var(--hair);border-radius:0 0 8px 8px;background:#fff;color:var(--ink2)}
+.clist .newing:hover{background:#f4f4f6;color:var(--ink)}
 @media (prefers-color-scheme: dark){html:not([data-theme="light"]) .clist{background:#24252c}}
 html[data-theme="dark"] .clist{background:#24252c}
 .nospin::-webkit-outer-spin-button,.nospin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}

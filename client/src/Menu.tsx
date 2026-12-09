@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, manages } from './api';
-import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category } from './ui';
+import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen } from './ui';
+import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
 import { Form, hasErrors } from '../../shared/validate';
 import { fmtQty } from '../../shared/ingredients';
 import {
@@ -75,10 +76,11 @@ export default function Menu({ me }: { me: User }) {
     return () => clearTimeout(t);
   }, [ready]);
 
-  // Escape closes the filter popover first, then the open modal; clicking outside closes the popover
+  // Escape closes the filter popover first, then the open modal (a popup over it closes by itself first);
+  // clicking outside closes the popover
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || layerOpen()) return;
       if (fpop) setFpop(false);
       else if (modal.name) modal.close();
     };
@@ -274,13 +276,8 @@ export default function Menu({ me }: { me: User }) {
           <ViewModal d={target} ings={ings} boss={boss} close={modal.close} edit={() => openModal('edit', target)}
             archive={() => (target.archived ? setArchived(target) : openModal('arch', target))} del={() => openModal('del', target)} />
         )}
-        {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} toast={toast} saved={msg => saved(msg, 800)} manageCats={() => modal.open('cats')} />}
-        {modal.name === 'cats' && (
-          <ListModal base="/api/menu" path="/categories" noun="category" list={cats} close={modal.close} reload={load} toast={toast}
-            items={data.dishes.map(d => ({ id: d.id, name: d.name, listId: cats.find(c => c.name === d.category)?.id ?? '' }))}
-            plural={n => (n === 1 ? 'dish' : 'dishes')} title="Dishes in"
-            note="Use the dropdown to move a dish to another category. A category no dish uses can then be deleted." />
-        )}
+        {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} toast={toast} saved={msg => saved(msg, 800)} reload={load} />}
+        {modal.name === 'cats' && <MenuCategories data={data} close={modal.close} reload={load} toast={toast} />}
         {modal.name === 'audit' && <AuditModal base="/api/menu" subtitle="Who added, edited or deleted menu items." close={modal.close} />}
         {modal.name === 'arch' && target && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchT" style={{ width: 'min(400px,100%)' }}>
@@ -372,14 +369,52 @@ function ViewModal({ d, ings, boss, close, edit, archive, del }:
   );
 }
 
+// ---------- menu categories (from the page, or over the menu item popup) ----------
+
+function MenuCategories({ data, close, reload, toast }: { data: Data; close: () => void; reload: () => Promise<void>; toast: Toast }) {
+  const cats = data.categories;
+  return (
+    <ListModal base="/api/menu" path="/categories" noun="category" list={cats} close={close} reload={reload} toast={toast}
+      items={data.dishes.map(d => ({ id: d.id, name: d.name, listId: cats.find(c => c.name === d.category)?.id ?? '' }))}
+      plural={n => (n === 1 ? 'dish' : 'dishes')} title="Dishes in"
+      note="Use the dropdown to move a dish to another category. A category no dish uses can then be deleted." />
+  );
+}
+
+// ---------- a new ingredient, added without leaving the menu item popup ----------
+
+// The Ingredients page's Add ingredient form, over the menu item popup (which keeps what was typed). Its categories,
+// storage locations and suppliers come from the ingredients API, read again whenever this tab gets the focus back,
+// so a supplier added in another tab shows up.
+function NewIngredient({ name, close, toast, added }:
+  { name: string; close: () => void; toast: Toast; added: (msg: string, a: AddedIngredient) => void }) {
+  const [data, setData] = useState<IngredientsData | null>(null);
+  async function load() {
+    const r = await call('/api/ingredients', 'GET', '');
+    if (r.ok) setData(r.data);
+    return r.ok;
+  }
+  useEffect(() => {
+    load().then(ok => { if (!ok) { toast('Something went wrong. Try again.', 'err'); close(); } });
+    const again = () => { load(); };
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, []);
+  if (!data) return null;
+  return <IngredientModal data={data} editing={null} name={name} keepPage close={close} toast={toast}
+    reload={async () => { await load(); }} saved={(msg, a) => { if (a) added(msg, a); }} />;
+}
+
 // ---------- add / edit a dish ----------
 
 type Row = { ingredientId: string; query: string; qty: string; unit: string };
 const blankRow = (): Row => ({ ingredientId: '', query: '', qty: '', unit: '' });
 
-function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
-  { data: Data; ings: Ings; editing: Dish | null; close: () => void; toast: Toast; saved: (msg: string) => void; manageCats: () => void }) {
+function DishModal({ data, ings, editing, close, toast, saved, reload }:
+  { data: Data; ings: Ings; editing: Dish | null; close: () => void; toast: Toast; saved: (msg: string) => void; reload: () => Promise<void> }) {
   const d = editing;
+  const sub = useModal<'cats' | 'ing'>();                          // a popup over this one: menu categories or a new ingredient
+  const [newFor, setNewFor] = useState({ row: -1, name: '' });      // the recipe line a new ingredient goes into (-1: a new line)
   const [f, setF] = useState<Form>({
     eName: d?.name ?? '',
     eCat: d ? d.category : data.categories.length === 1 ? data.categories[0].name : '',
@@ -419,6 +454,34 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
     setTimeout(() => document.querySelectorAll<HTMLInputElement>('.rbrow .qty')[i]?.focus(), 0);
   }
 
+  // the company's first menu category, added from here, is chosen for the user
+  const catCount = data.categories.length;
+  useEffect(() => { if (catCount === 1 && !f.eCat) set('eCat', data.categories[0].name); }, [catCount]);
+
+  // a new ingredient for a recipe line (or, with null, for the first empty line or a new one), named as typed there
+  function newIngredient(row: number | null) {
+    const i = row ?? rows.findIndex(r => !r.ingredientId);
+    const typed = i >= 0 && !rows[i].ingredientId ? rows[i].query.trim() : '';
+    const taken = data.ingredients.some(x => x.name.toLowerCase() === typed.toLowerCase());
+    setNewFor({ row: i, name: taken ? '' : typed });
+    setListFor(null);
+    (document.activeElement as HTMLElement | null)?.blur();
+    sub.open('ing');
+  }
+  // the new ingredient is in the register: read the menu again (its cost and unit), then put it in the recipe line
+  async function ingredientAdded(msg: string, a: AddedIngredient) {
+    await reload();
+    setTimeout(() => {
+      sub.close();
+      toast(msg);
+      const line = { ingredientId: a.id, query: a.name, unit: defaultRecipeUnit(a.unit) };
+      const at = newFor.row >= 0 && newFor.row < rows.length ? newFor.row : rows.length;
+      setRows(rs => (at < rs.length ? rs.map((r, k) => (k === at ? { ...r, ...line } : r)) : [...rs, { ...blankRow(), ...line }]));
+      setServerErrors(({ eRecipe: _, ...rest }) => rest);
+      setTimeout(() => document.querySelectorAll<HTMLInputElement>('.rbrow .qty')[at]?.focus(), 0);
+    }, 700);
+  }
+
   // "+ Add ingredient": only when every line so far is filled in
   function addRow() {
     if (rows.some(r => !(r.ingredientId && Number(r.qty) > 0))) return toast('Fill in the current recipe line first', 'err');
@@ -448,7 +511,7 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
   const margin = marginOf(price, total);
   const showMargin = price > 0 && completeLines(rows).length > 0;
 
-  return (
+  return (<>
     <div className="modal" id="mEdit" role="dialog" aria-modal="true" aria-labelledby="mEditT">
       <div className="mh">
         <div><h2 id="mEditT">{d ? 'Edit menu item' : 'Add menu item'}</h2><div className="ms">Cost and margin update as you build the recipe.</div></div>
@@ -467,7 +530,7 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
               {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
             </select>
             {!data.categories.length && (
-              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); manageCats(); }}>Add a category first · Manage categories</a></p>
+              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); sub.open('cats'); }}>Add a category first · Manage categories</a></p>
             )}
           </Field>
           <Field id="ePrice" label="Selling price (RM)" error={err('ePrice')}>
@@ -482,6 +545,7 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
               const units = ing ? recipeUnits(ing.unit) : [];
               const q = r.query.trim().toLowerCase();
               const hits = data.ingredients.filter(x => !x.deleted && !x.archived && x.name.toLowerCase().includes(q));
+              const offerName = q && !data.ingredients.some(x => x.name.toLowerCase() === q) ? r.query.trim() : '';
               return (
                 <div className="rbrow" key={i}>
                   <div className="combo">
@@ -493,6 +557,9 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
                       {hits.length
                         ? hits.map(x => <button key={x.id} type="button" onMouseDown={e => { e.preventDefault(); pick(i, x); }}>{x.name}</button>)
                         : <div className="none">No ingredient found</div>}
+                      <button type="button" className="newing" onMouseDown={e => { e.preventDefault(); newIngredient(i); }}>
+                        {offerName ? <>+ Add “{offerName}” as a new ingredient</> : '+ New ingredient'}
+                      </button>
                     </div>
                   </div>
                   <input className="fld qty" type="number" min="0" step="any" placeholder="Qty" aria-label="Quantity per serving" value={r.qty}
@@ -514,6 +581,11 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
             })}
           </div>
           <button type="button" className="addrow" onClick={addRow}>+ Add ingredient</button>
+          <p className="micro">{ctx.ingredients.length ? 'Missing an ingredient · ' : 'No ingredients in the register yet · '}
+            <a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); newIngredient(null); }}>
+              {ctx.ingredients.length ? 'Add a new ingredient' : 'Add the first one'}
+            </a>
+          </p>
         </Field>
         <div className="livesum">
           <div className="lr"><span>Total ingredient cost</span><b className="num">{rm(total)}</b></div>
@@ -533,5 +605,12 @@ function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
         </div>
       </div>
     </div>
-  );
+    {sub.name && (
+      <Layer shown={sub.shown} close={sub.close}>
+        {sub.name === 'cats'
+          ? <MenuCategories data={data} close={sub.close} reload={reload} toast={toast} />
+          : <NewIngredient name={newFor.name} close={sub.close} toast={toast} added={ingredientAdded} />}
+      </Layer>
+    )}
+  </>);
 }
