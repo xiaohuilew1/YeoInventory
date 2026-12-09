@@ -30,7 +30,7 @@ Live URL: **https://donldlr815efo.cloudfront.net**. The app is empty: register a
 | Security groups | `yeo-db-sg` (port 3306 only from the app group), `yeo-app-sg` (port 4000 only from CloudFront) |
 | CloudFront distribution (HTTPS front door) | comment `Yeo Inventory - HTTPS front door for the EC2 app` |
 | IAM role / instance profile | `yeo-app-role` / `yeo-app-profile` |
-| Settings | SSM Parameter Store `/yeo/*` (DB_HOST, DB_USER, DB_NAME, DB_PASSWORD, SESSION_SECRET); master password in the RDS-managed Secrets Manager secret |
+| Settings | SSM Parameter Store `/yeo/*` (DB_HOST, DB_USER, DB_NAME, DB_PASSWORD, SESSION_SECRET; GROQ_API_KEY and GROQ_MODEL since 2026-12-10); master password in the RDS-managed Secrets Manager secret |
 
 The plan in section 7 was executed on 2026-12-09 and worked, with three differences: no deletion protection (easy teardown), `libatomic`
 had to be added for Node (gotcha 8), and CloudFront does not send `X-Forwarded-Proto`, so a small Node preload does (gotcha 2; the custom
@@ -43,6 +43,15 @@ with a SQL file, `-Status`, and the rollback rehearsed twice) and `npm run db:tu
 [section 9](README.md#9-connect-to-the-database-with-dbeaver). Pausing the environment to save credit is in
 [section 10](README.md#10-operating-the-cloud-environment); tearing it down is in
 [section 12](README.md#12-rebuild-from-scratch-and-tear-down).
+
+**2026-12-10: the feature checklist build.** The new schema could not be reached with `ALTER`, so the cloud database was rebuilt
+(steps in [README section 6](README.md#6-database)). First an RDS snapshot, `before-checklist-2026-12-10`, and a dump kept outside the
+repository; the database held no business data, only 9 sign-in sessions. Then, through `npm run db:tunnel -- -Admin`, `DROP DATABASE` and
+`schema.sql` as the master user, because the app user `yeo_app` has no `DROP` (its grants on the schema name survived). `GROQ_API_KEY`
+(SecureString) and `GROQ_MODEL` were added to SSM, and `main` was pushed and deployed with `npm run deploy`: commit `49c4545` replaced
+`fea1a91`, which the server had run since it was built. `deploy/check.mjs` was updated for the new sign-up form. The end-to-end smoke test
+then passed against the live site, and the database was rebuilt empty again so the site starts clean. The fixes made later that day were
+deployed the same way, up to `2b0a111` (list in [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md#after-the-build-2026-12-10)).
 
 ---
 
@@ -272,3 +281,6 @@ There is no deletion protection, so no extra step is needed. The CloudFront disa
   CloudFront managed-policy IDs and prefix list, EC2 `--dry-run` ×6, RDS authorization probes (fake references; 0 instances afterwards).
 - Deployment (2026-12-09): the environment in the record above was created and checked over the real URL; then `deploy/deploy.ps1` and
   `deploy/db-tunnel.ps1` were tested against it, as described in the record.
+- Checklist build (2026-12-10): `typecheck` and `build` clean; the 62-check API smoke test passed locally and against the live site;
+  `deploy/check.mjs` passed after every deployment. Groq was called from the server (HTTP 200), and the stored report insights were read
+  back to confirm they came from Groq, not the template. That check found the empty-answer problem fixed in `6215eeb`.

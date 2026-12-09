@@ -13,8 +13,9 @@ A web-based food inventory management system for small Malaysian restaurants (SM
 [see what the server is doing](#10-operating-the-cloud-environment) ·
 [run the app on your PC](#4-run-it-locally).
 
-**Planned work:** [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) compares the app with the feature checklist and holds the
-agreed decisions and build plan. Nothing in it is built until the owner approves it.
+**Feature checklist:** every item is built (December 2026). [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) keeps the analysis and
+the decisions behind the build, and ends with the [build record](FEATURE_GAP_ANALYSIS.md#build-record-2026-12-10): what was delivered,
+the fixes made after it, and what is still open.
 
 **AWS background:** [DEPLOYMENT.md](DEPLOYMENT.md) is the record behind the cloud setup: what was checked, the options that were weighed,
 the account's limits, the evidence, and optional hardening. This README is the operating manual and wins if the two differ.
@@ -132,17 +133,19 @@ device (a till or tablet) so general staff can sign in on it.
 |---|---|
 | Sign in / register | The business owner registers (name, email, password twice, then the company) with a 6-digit passcode sent by email, or with Google. The business owner and administrators sign in with email + password + passcode, or Google. General staff pick their name and enter their PIN on an enrolled device. Forgot password by emailed passcode. 3 wrong passwords lock the business owner for 15 minutes, or set an administrator / general staff account to Locked until the business owner unlocks it. **Without SMTP settings no email is sent and the passcode is shown on screen** (for testing). |
 | Dashboard | One per role: stock health, running out, expiring, orders to complete, unavailable dishes; the business owner and administrators also see stock value, purchase orders, deliveries, the sales chart, activity and an insight |
-| Ingredients | Categories and storage locations (the company's own lists), register with expiry status, batches, receive a delivery, record wastage per batch with a reason, stock count with a correction, movement history, archive / restore / delete, alerts, audit trail |
-| Menu | Menu items with recipes (unit conversion), categories, automatic availability, ingredient breakdown with stock on hand, archive / restore / delete, audit trail |
+| Ingredients | Categories and storage locations (the company's own lists, also managed from inside the Add ingredient form), register with expiry status, batches, receive a delivery, record wastage per batch with a reason, stock count with a correction, movement history, archive / restore / delete, alerts, audit trail |
+| Menu | Menu items with recipes (unit conversion), categories, automatic availability, ingredient breakdown with stock on hand, archive / restore / delete, audit trail. A recipe ingredient that is not in the register yet can be added from the Add menu item popup: the Ingredients page's form opens over it with the typed name, and the new ingredient goes straight into the recipe line |
 | Orders | Taken in from the till through the sales feed (`order_intake`, checked every 10 seconds; try `sql/sample_orders.sql` or Orders → Sales feed → Send sample orders). Statuses Processing / Completed / Edited / Voided / Archived. Ingredients are deducted when the order is taken in; edit and void (with a reason) put them back as the rules say. Daily sales record. |
 | Suppliers | Low stock with automatic draft purchase orders (one per supplier), manual purchase orders, submit → business owner approves or rejects → receive per line with expiry dates, cancel with a reason, PDF view, supplier directory with archive / restore, audit trail |
-| Reports | Analytics page; weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; Groq trend insight with a template fallback |
+| Reports | Analytics page; weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; PDF; Groq trend insight with a template fallback |
 | Staff, Profile, Bell | The business owner manages administrators and general staff; every role has a profile; the business owner edits the company and can close the company account; notification bell |
 
 Roles: **Business owner**, **Administrator**, **general staff** (a position such as Cashier or Kitchen; sign in with a 6-digit PIN).
 Never use the word "manager".
 Every module keeps an audit trail (who did Add / Edit / Delete, newest first). Every input is validated (format, existence, null,
 type, size, limit, range) with the same rules in the browser and the API (`shared/`).
+Popups are solid (nothing behind them shows through). A popup opened from inside a popup, such as Manage categories from the
+Add ingredient form, opens over it and keeps what was typed; Escape or a click outside closes only the top one.
 
 ## 3. Tech stack and repository layout
 
@@ -156,12 +159,12 @@ server/            Express API: index.ts (entry), db.ts, env.ts, roles.ts, auth.
                    sales.ts, suppliers.ts, drafts.ts, reports.ts, insight.ts (Groq), dashboard.ts, notify.ts,
                    nightly.ts, common.ts, audit.ts, reset.ts (db:reset), import.ts (db:import)
 shared/            Validation rules and constants used by both browser and API (schemas.ts, validate.ts, codes.ts, …)
-schema.sql         The whole database (16 data dictionary tables plus order_intake, notifications, sessions), run on every server start
+schema.sql         The whole database (19 tables, see section 6), run on every server start
 sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed
 deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.ps1, check.mjs, aws/ (server bootstrap + templates)
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
 FEATURE_GAP_ANALYSIS.md
-                   Feature checklist gap analysis and the decisions behind the build (built in December 2026)
+                   Feature checklist gap analysis, the decisions behind the build, and the build record (December 2026)
 DEPLOYMENT.md      AWS background: investigation, options considered, account limits, evidence, optional hardening (this README is the manual)
 .env.example       Every setting the server reads
 ```
@@ -208,25 +211,33 @@ The server reads `.env` (git-ignored, optional locally) or real environment vari
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection | `localhost`, 3306, `root`, empty, `yeo_inventory` |
 | `DB_SSL` | Encrypted DB connection (`true`/`false`) | on in production, off locally |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (off when empty) | not set in the cloud yet |
-| `GROQ_API_KEY`, `GROQ_MODEL` | AI trend insight in reports: the server calls Groq's chat completions API (the key never reaches the browser). With no key, or when Groq does not answer, the built-in template insight is used | model default `openai/gpt-oss-20b` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | AI trend insight in reports: the server calls Groq's chat completions API (the key never reaches the browser). With no key, or when Groq does not answer, the built-in template insight is used | model default `openai/gpt-oss-20b`; both set in the cloud since 2026-12-10 |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Emails the 6-digit passcodes (register, sign in, forgot password). With `SMTP_HOST` empty no email is sent and the passcode is shown on screen | port 465; not set in the cloud yet |
 
 In the cloud every setting comes from **SSM Parameter Store** (`/yeo/NAME` → `NAME=value`), refreshed on every deployment (section 10).
 
 ## 6. Database
 
-- `schema.sql` is executed on **every** server start with `CREATE … IF NOT EXISTS`: 15 data-dictionary tables plus two technical
-  tables (`notifications`, `sessions`), 108 CHECK constraints, no triggers, procedures or events. Quantities are `DECIMAL(10,3)`,
-  money `DECIMAL(10,2)`.
+- `schema.sql` is executed on **every** server start with `CREATE … IF NOT EXISTS`: **19 tables**. They are the 15 data-dictionary
+  tables, the shared `Category` list (ingredient categories, menu categories and storage locations, each company's own), and three
+  technical tables: `order_intake` (the till's sales feed), `notifications` (the bell) and `sessions` (sign-in). 110 CHECK
+  constraints, no triggers, procedures or events. Quantities are `DECIMAL(10,3)`, money `DECIMAL(10,2)`.
 - **Changing an existing table is not automatic** (`IF NOT EXISTS` skips it). Write a one-off `.sql` file (for example
   `ALTER TABLE … ADD COLUMN …`), keep `schema.sql` in step with it, and apply it:
   locally with `npm run db:import`, in the cloud with `npm run deploy -- -Sql my-change.sql` (section 8).
   The cloud app user has `ALTER`, `CREATE`, `INDEX`, `REFERENCES` and data rights on its own schema, but **no `DROP`**.
+- **Rebuilding the cloud database** (a schema change `ALTER` can't express; **deletes every row**, ask the owner first). This was done
+  once, on 2026-12-10, for the checklist build:
+  1. Snapshot: `aws rds create-db-snapshot --db-instance-identifier yeo-inventory-db --db-snapshot-identifier before-my-rebuild`, and wait
+     with `aws rds wait db-snapshot-available --db-snapshot-identifier before-my-rebuild`.
+  2. `npm run db:tunnel -- -Admin` (master user), then with any MySQL client on `127.0.0.1:3307`: `DROP DATABASE yeo_inventory;` and
+     load `schema.sql` (it creates the database again). The app user's grants survive, because they are granted on the schema name.
+  3. Push the matching code and `npm run deploy`.
 - **Table-name case.** MySQL on Windows stores table names in lower case. The cloud database was created with
   `lower_case_table_names=1` (a setting that can only be chosen when an RDS instance is created), so it behaves like the local one,
-  and a `mysqldump` from this PC loads cleanly. The code itself always uses the exact case from `schema.sql` (checked: 229 references).
+  and a `mysqldump` from this PC loads cleanly. The code itself always uses the exact case from `schema.sql`.
   Never load a Windows dump into a default Linux MySQL.
-- The `Order` table name is a reserved word, so it is always written with back-ticks.
+- The orders table is called `Orders` (`ORDER` is a reserved word), so it needs no back-ticks.
 - Dates come back as `YYYY-MM-DD` text and DECIMALs as numbers (pool options in `server/db.ts`).
 
 ## 7. Cloud environment (AWS)
@@ -248,7 +259,7 @@ Settings:  SSM Parameter Store /yeo/*      Admin access: SSM (no SSH, no key pai
 | DB users | `yeo_app` (the app: data + `CREATE/ALTER/INDEX/REFERENCES` on `yeo_inventory`, no `DROP`), `admin` (RDS master; password in an RDS-managed Secrets Manager secret) | |
 | Security groups | `yeo-app-sg` (port 4000 only from the CloudFront network), `yeo-db-sg` (port 3306 only from `yeo-app-sg`) | The database is not reachable from the internet |
 | IAM | role `yeo-app-role` + instance profile `yeo-app-profile` | SSM core + read `/yeo/*` |
-| Settings | SSM parameters `/yeo/DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD` (secure), `SESSION_SECRET` (secure); optional `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Every `/yeo/*` parameter becomes an environment variable on deploy |
+| Settings | SSM parameters `/yeo/DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD` (secure), `SESSION_SECRET` (secure), `GROQ_API_KEY` (secure), `GROQ_MODEL`; not set yet: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SMTP_*`, `MAIL_FROM` | Every `/yeo/*` parameter becomes an environment variable on deploy |
 
 Constraints of this AWS account (checked with the CLI): an organization policy allows **only ap-southeast-2** and blocks App Runner;
 the account is on the AWS **Free plan** (US$100+ credit, ends 2027-06-09, then the account closes unless upgraded), which allows only
@@ -421,6 +432,11 @@ aws ec2 stop-instances --instance-ids $IID ; aws rds stop-db-instance --db-insta
 - **Nightly reports** run inside the server process at midnight. A paused server skips that night; the reports are not back-filled.
 - **Google sign-in:** create an OAuth client (Web application) in Google Cloud Console, add the site URL as an authorised JavaScript
   origin, put the two values into SSM (`/yeo/GOOGLE_CLIENT_ID`, `/yeo/GOOGLE_CLIENT_SECRET`), then `npm run deploy`.
+- **Email (passcodes):** put the mail server into SSM: `/yeo/SMTP_HOST` (for Gmail `smtp.gmail.com`), `/yeo/SMTP_PORT` (465),
+  `/yeo/SMTP_USER`, `/yeo/SMTP_PASS` (`--type SecureString`; for Gmail an app password), optional `/yeo/MAIL_FROM`, then
+  `npm run deploy`. Until then passcodes are shown on screen.
+- **Groq key:** replace it with `aws ssm put-parameter --name /yeo/GROQ_API_KEY --value <key> --type SecureString --overwrite`, then
+  `npm run deploy`. A report filed while Groq does not answer keeps the template insight.
 - **Credit balance:** `aws freetier get-account-plan-state --region us-east-1`.
 
 ## 11. Troubleshooting
@@ -597,5 +613,16 @@ Each of these was found by testing, and each can bite again:
 - **Registration is open** while no SMTP server is set: the passcode is shown on screen, so anyone who can reach the site can register a company.
   Put the `SMTP_*` settings into SSM to send real emails.
 - **A Windows dump must not go into a default Linux MySQL** (table-name case, section 6).
+- **Groq reasoning models.** `openai/gpt-oss-20b` thinks before it answers, and the thinking counts toward `max_tokens`. With a small budget
+  the answer comes back empty and every report quietly gets the template insight. `server/insight.ts` therefore asks gpt-oss models for
+  low reasoning effort with the reasoning left out of the reply, and allows 1024 tokens. Check a new `GROQ_MODEL` the same way.
+- **Popups are opaque on purpose.** The dimmed layer behind a popup has its own backdrop blur, and in Chromium a blur on a parent stops a
+  child's backdrop blur from reaching the page. The original 74 % white glass therefore let headings and buttons show sharply through
+  popup text. Dialogs and side panels are now `#f2f3f6` (fields and boxes inside stay lighter); toasts, menus, tooltips and pickers are white.
+- **Each page loads only its own stylesheet** (`client/src/main.tsx` inlines one CSS file per page). A class used on a page, or by a shared
+  component that page shows (`client/src/ui.tsx`), must be defined in that page's CSS; otherwise it silently falls back to browser
+  defaults (the Menu page's small hint text did, until `.micro` was added).
+- **Popups over popups** use `Layer` in `client/src/ui.tsx` (a portal on `document.body`, class `overlay sub`). Page-level Escape handlers
+  return early while `layerOpen()` is true, so Escape closes only the top layer.
 - **Free plan**: bigger RDS classes and more than 1 day of backups are refused until the plan is upgraded; the plan (and the account) ends 2027-06-09 unless upgraded.
 - **Smart App Control** on the owner's PC once blocked a freshly downloaded unsigned native binary (rolldown) during a lockfile regeneration; it is now off.

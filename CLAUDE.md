@@ -60,7 +60,8 @@ below describe the app as built.
 - Orders come in from the till through the sales feed (the order_intake table; see
   sql/sample_orders.sql). There is no "record new order" form. Statuses: Processing /
   Completed / Edited / Voided / Archived. Ingredients are deducted when an order is taken in.
-- Menu availability is automatic (recipe and usable stock); there is no manual toggle.
+- Menu availability is automatic (recipe and usable stock); there is no manual toggle. A recipe ingredient that is not
+  in the register yet can be added from the Add menu item popup (the Ingredients page's form opens over it).
 - Every input applies 7 validation checks where sensible: format, existence (DB lookup),
   null, data type, size (char count), limit (single bound), range (two bounds).
   Error messages red, success messages green — copy them from the mocks.
@@ -80,6 +81,12 @@ below describe the app as built.
 - Apple-style monochrome glass design; font sizes only 9/11/13/15/16/18/22/28/42px,
   weights 400/600/700. Use the middle dot (·) as separator, never dashes, in UI copy.
 - Report charts use the navy/blue/gold/green/red palette from reports.html.
+- Popups are solid, never see-through glass (the owner rejected translucent popups): dialogs and side panels `#f2f3f6`
+  with lighter fields inside, toasts, menus, tooltips and pickers white.
+- A popup opened from inside a popup opens over it with `Layer` (client/src/ui.tsx) and never replaces it, so nothing
+  typed is lost. Escape and a click outside close only the top one.
+- Each page loads only its own stylesheet: a class used on a page, or by a shared component it shows, must be defined in
+  that page's CSS.
 
 ## How to work
 

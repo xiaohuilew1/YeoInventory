@@ -8,7 +8,8 @@ the manual toggle removed; the UI description and data dictionary are the only o
 implemented: the database was rebuilt from the data dictionary, email passcodes (SMTP, shown on screen without it),
 Google registration, device enrolment, the SQL order feed, automatic and manual purchase orders, saved reports with the
 Groq insight, and server-side role checks for the three roles. The rest of this file is the analysis as it stood
-before the build, kept for the decisions it records.
+before the build, kept for the decisions it records. What was delivered, the fixes made after the build, the role access
+as built and what is still open are in the [Build record](#build-record-2026-12-10) at the end.
 
 Scope note: this is a mini assignment, not a production system. Items are rated by how much the checklist
 needs them, not by production hardening.
@@ -354,7 +355,7 @@ Each step ends with `npm run typecheck` and a manual check; no code is changed b
    can be done earlier if wanted), field errors in the requirement wording, success messages,
    confirmations, "No ... found" states.
 
-## Changes made so far
+## Changes made before the build (2026-12-09)
 
 | File | Change | Contains a secret |
 | --- | --- | --- |
@@ -362,13 +363,71 @@ Each step ends with `npm run typecheck` and a manual check; no code is changed b
 | `.env.example` | Added a Groq section: `GROQ_API_KEY=` (empty) and `GROQ_MODEL=` (empty) with comments | No |
 | `.env` | Created with `GROQ_API_KEY` and `GROQ_MODEL=openai/gpt-oss-20b`. Ignored by `.gitignore`. Never copy it | **Yes, the Groq key** |
 
-No file under `server/`, `client/`, `shared/` or `schema.sql` has been touched. The database has not been reset.
+At that point no file under `server/`, `client/`, `shared/` or `schema.sql` had been touched and the database had not been reset.
 
-## Still open
+## Build record (2026-12-10)
 
-- **Approval to build** (decision 10), and whether Groq should be wired in first as a small separate step.
-- **Assumptions to confirm** under Role access: remarks owner-only, general staff keep Ingredients and Menu,
-  general staff may complete orders.
-- **Email:** the SMTP settings (Gmail address and app password) are not set up yet. Until then mail goes to the
-  server console as today.
-- **Regenerate the Groq key** after the assignment, since it was shared in the chat.
+The owner approved the plan on 2026-12-10 and the whole checklist was built the same day, one commit per module,
+on the branch `feature/checklist` (merged into `main`).
+
+| Commit | Area | What it delivered |
+| --- | --- | --- |
+| `209e26e` | Database | `schema.sql` rebuilt on the data dictionary: 19 tables (the 15 dictionary tables, the shared `Category` list, `order_intake`, `notifications`, `sessions`), the drift table above fixed (ORD and PO numbers, one PO `Reason`, lead time 0 to 90, optional expiry, no staff email, `Edited`, no report archive), and one rule set in `shared/` for the browser and the API |
+| `f42f6d3` | 1. User | Emailed 6-digit passcodes (SMTP; shown on screen when no mail server is set), Google registration and sign-in, device enrolment with the company code and PIN sign-in for general staff, lockouts and unlock, forgot and change password, staff accounts, profiles for every role, close the company account |
+| `a52f40f` | Roles | Each role's own pages, nav and dashboard, with the same rules checked by the API (403 with a plain message) |
+| `1260469` | 2. Ingredient | The company's own categories and storage locations, expiry status, optional expiry, unit lock, archive rules, wastage per batch with a reason ("Others" needs a description), stock count with a correction, full movement history, alerts |
+| `94e9001` | 3. Menu | Automatic availability (the manual toggle is gone), ingredient breakdown with stock on hand and the ingredient that is short, 30 line recipe cap |
+| `2b41f5d` | 4. Order | Orders come in from the till through `order_intake` (checked every 10 seconds, with the checklist's rejections), five statuses, edit and void rules with stock returned, archive, daily sales record, Send sample orders button and `sql/sample_orders.sql` |
+| `c5e350c` | 5. Supplier | Automatic draft purchase orders grouped by supplier with the suggested quantity worked out, manual purchase orders, submit, approve or reject, receive quantity and expiry per line (new batch, stock, unit price), cancel with a reason, supplier archive rules |
+| `25eae13` | 6. Report | Weekly, monthly and yearly reports filed at 12:00 AM, date range reports and remarks by the business owner, report list with filters, Groq trend insight with the template fallback, PDF |
+| `49c4545` | Docs | README, CLAUDE.md and this file describe the app as built |
+
+**Deployed** to the live site the same day: RDS snapshot `before-checklist-2026-12-10` first, then the cloud database was rebuilt
+for the new schema (it held no business data), the Groq settings were added to SSM and `main` was deployed (details in
+[DEPLOYMENT.md](DEPLOYMENT.md#deployment-record-2026-12-09-region-ap-southeast-2)).
+
+**Checked:** `npm run typecheck` and `npm run build` clean; an end-to-end API smoke test (62 checks across the six modules and the
+three roles) passed on a fresh local database and again against the live site, whose database was then rebuilt empty; 23 further
+checks of the list, feed, archive, purchase order and report rules passed locally; the post-deploy check passes.
+
+### Role access as built
+
+The table under Role access above was the proposal. Where the checklist names a role, the checklist won:
+
+| Area | Business owner | Administrator | General staff |
+| --- | --- | --- | --- |
+| Dashboard | Owner view | Admin view | Staff view (no money figures) |
+| Ingredients | Everything | Everything | Record deliveries, wastage and stock counts |
+| Menu | Everything | Everything | View |
+| Orders | View, complete, edit, void, archive, sales feed | Same as the business owner | View and complete |
+| Suppliers and purchase orders | Everything, and alone approves or rejects | Everything except approve and reject | No access |
+| Reports | View, date range reports, remarks | View | No access |
+| Staff, company | Yes | No | No |
+| Own profile and password or PIN | Yes | Yes | Yes |
+
+The three assumptions were settled by the approval: remarks are owner-only; general staff keep the daily stock work in
+Ingredients and view the Menu; general staff may complete orders.
+
+### After the build (2026-12-10)
+
+| Commit | Change |
+| --- | --- |
+| `6215eeb` | Groq now really writes the insight. The reasoning model used its whole 220 token budget on reasoning, so the answer came back empty and every report silently used the template. It now asks for low reasoning effort with the reasoning left out of the reply, and allows 1024 tokens |
+| `c6fa13b` | The post-deploy check follows the sign-up form with its confirm password step |
+| `de58971` | Every popup is solid, at the owner's request: the page behind no longer shows through dialogs, the ingredient panel, toasts, menus, tooltips and the phone code list |
+| `c052179` | Menu: small hint text such as "Add a category first · Manage categories" shows at its intended size |
+| `7ad995f` | A popup can open over a popup (`Layer`): Manage categories and Manage locations open over the Add ingredient form instead of replacing it, so nothing typed is lost |
+| `2b0a111` | Menu: a new ingredient can be added from the Add menu item popup. The search list offers "+ Add “…” as a new ingredient" and a note under the recipe offers the same; the new ingredient goes straight into the recipe line. Manage categories in that popup opens over it too |
+
+Each was deployed and checked; the popup work was also driven in a headless browser (17 checks).
+
+## Still open (2026-12-10)
+
+- **Email:** the SMTP settings (for example a Gmail address and app password) are not set. Until they are, the passcode is
+  shown on screen, so anyone who can reach the site can register a company. Put them in SSM (README section 10).
+- **Google sign-in** is built but off until an OAuth client exists and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set.
+- **Data dictionary and ERD:** add the `Category` table and the three technical tables, so the documents match `schema.sql`.
+- **Regenerate the Groq key** after the assignment, since it was shared in the chat; then update `.env` and `/yeo/GROQ_API_KEY`.
+- **Mock-ups:** `design/` still shows what the checklist replaced (the availability toggle, the record order form, the
+  status `Amended`). The checklist wins (CLAUDE.md).
+- **Snapshot:** `before-checklist-2026-12-10` can be deleted once it is no longer wanted (it costs a little storage).
