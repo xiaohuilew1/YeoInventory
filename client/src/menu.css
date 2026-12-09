@@ -293,6 +293,7 @@ input.nospin{-moz-appearance:textfield}
 .mfoot .btn-ghost{padding:12px;font-size:13px}
 .modal p.dlgp{margin:9px 0 0;font-size:13px;line-height:1.6;color:var(--ink2)}
 .modal p.dlgp b{color:var(--ink);font-weight:600}
+.micro{font-size:11px;color:var(--ink3);margin:4px 0 0;line-height:1.5}
 
 /* toast */
 .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(16px);z-index:110;background:var(--inkbtn);color:var(--inkbtn-fg);font-size:13px;font-weight:600;border-radius:99px;padding:11px 20px;opacity:0;transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1);pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
