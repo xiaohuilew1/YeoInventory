@@ -1,43 +1,68 @@
-// Supplier and restock rules used by both the browser and the API. The column rules come from the Supplier
-// schema (schemas.ts); messages are copied from design/suppliers.html.
+// Supplier and purchase order rules used by both the browser and the API. The column rules come from the
+// Supplier, Purchase_Order and Purchase_Order_Line schemas (schemas.ts); messages are copied from the UI description.
 import { Form, Errors, phoneError } from './validate';
-import { Supplier, fieldErrors } from './schemas';
-import { LEAD_DAYS, PAYMENT_TERMS, leadLabel } from './codes';
+import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors } from './schemas';
+import { PAYMENT_TERMS, MAX_PO_LINES, MAX_PO_TOTAL } from './codes';
 
-// the choices in the supplier form: lead time in whole days (shown "Same day", "1 day" …) and payment terms
-export const leadTimes = LEAD_DAYS.map(days => ({ days, label: leadLabel(days) }));
 export const paymentTerms = PAYMENT_TERMS;
 
 // read a field as trimmed text (missing fields count as empty)
 const get = (f: Form, key: string) => (f[key] ?? '').trim();
 
-// add / edit supplier: name, contact person, phone (with country), email, lead time and terms.
-// Ingredients are optional: a supplier can be saved with none linked. `ingredientIds` are the ones chosen,
-// `ctx.linked` the ones this supplier already has (they stay until they are moved to another supplier).
-export function checkSupplier(f: Form, ingredientIds: string[], ctx: { names: string[]; ingredientIds: string[]; linked?: string[] }) {
+// add / edit supplier: name, contact person, phone (with country), email, lead time (0 to 90 days) and terms
+export function checkSupplier(f: Form, ctx: { names: string[] }) {
   const e: Errors = fieldErrors(Supplier, {
     Supplier_Name: get(f, 'supName'), Contact_Person: get(f, 'supContact'), Email: get(f, 'supEmail'),
     Lead_Time_Days: get(f, 'supLead'), Payment_Terms: get(f, 'supTerms'),
   }, { Supplier_Name: 'supName', Contact_Person: 'supContact', Email: 'supEmail', Lead_Time_Days: 'supLead', Payment_Terms: 'supTerms' });
 
-  // name: not already in this shop's directory (Supplier_Name is unique per shop)
+  // name: not already in this company's directory (Supplier_Name is unique per company, capital letters ignored)
   if (!e.supName && ctx.names.includes(get(f, 'supName').toLowerCase())) e.supName = 'This supplier is already in your directory';
 
   // phone: E.164, from the country picked and the number typed
   const phone = phoneError(get(f, 'supCountry'), f.supPhone ?? '', 'Enter a valid phone number');
   if (phone) e.supPhone = phone;
 
-  if (ingredientIds.some(id => !ctx.ingredientIds.includes(id))) e.supIng = 'Choose ingredients from the list';
-  // every ingredient needs a supplier, so one can only leave this supplier by being linked to another
-  else if ((ctx.linked ?? []).some(id => !ingredientIds.includes(id))) e.supIng = 'An ingredient can’t be left without a supplier · link it to another supplier instead';
-
   // in the order of the form
-  const order = ['supName', 'supContact', 'supPhone', 'supEmail', 'supIng', 'supLead', 'supTerms'];
+  const order = ['supName', 'supContact', 'supPhone', 'supEmail', 'supLead', 'supTerms'];
   return Object.fromEntries(order.filter(k => e[k]).map(k => [k, e[k]]));
 }
 
-// how much to reorder: enough to bring stock back to twice its minimum (at least 1 unit), rounded up
-export const suggestedQty = (stock: number, min: number) => Math.max(1, Math.ceil(2 * min - stock));
+// how much to reorder: enough to bring stock back to twice its minimum, rounded up to a whole unit (at least 1)
+export const suggestedQty = (stock: number, min: number) => Math.max(1, Math.ceil(2 * min - stock - 1e-9));
+// the working behind it, shown next to each suggested line: "2 × 5 kg minimum − 1.5 kg in stock = 8.5 → 9 kg"
+export function suggestionWorking(stock: number, min: number, unit: string) {
+  const exact = Math.round((2 * min - stock) * 1000) / 1000;
+  const qty = suggestedQty(stock, min);
+  return `2 × ${min} ${unit} minimum − ${stock} ${unit} in stock = ${exact}${exact === qty ? '' : ` → ${qty}`} ${unit}`;
+}
 
 // Critical when out of stock or under half the minimum, otherwise Low stock
 export const restockLevel = (stock: number, min: number) => (stock <= 0 || stock < min / 2 ? 'crit' : 'low');
+
+// a purchase order line as the browser sends it
+export type PoLineInput = { ingredientId: string; qty: string; price: string };
+
+// the lines of a purchase order: 1 to 50, each an ingredient of this supplier listed once, a quantity and a
+// unit price above 0; the total no more than RM 9,999,999.99. Returns the first problem per line ('' when fine).
+export function checkPoLines(lines: PoLineInput[], supplierIngredients: string[]) {
+  const rows = lines.map(l => {
+    const e = columnErrors(Purchase_Order_Line, { Ingredient_ID: l.ingredientId, Quantity_Ordered: String(l.qty).trim(), Unit_Price: String(l.price).trim() });
+    if (!e.Ingredient_ID && !supplierIngredients.includes(l.ingredientId)) e.Ingredient_ID = 'This supplier doesn’t supply that ingredient';
+    return e.Ingredient_ID || e.Quantity_Ordered || e.Unit_Price || '';
+  });
+  let all = '';
+  if (!lines.length) all = 'Add at least one ingredient';
+  else if (lines.length > MAX_PO_LINES) all = `A purchase order can have at most ${MAX_PO_LINES} lines`;
+  else if (new Set(lines.map(l => l.ingredientId)).size < lines.length) all = 'Each ingredient can only be listed once';
+  else if (!rows.some(Boolean) && poTotal(lines) > MAX_PO_TOTAL) all = columnErrors(Purchase_Order, { Total_Amount: poTotal(lines) }).Total_Amount ?? '';
+  return { rows, all };
+}
+
+// a purchase order's total: Quantity_Ordered × Unit_Price of every line
+export const poTotal = (lines: { qty: string | number; price: string | number }[]) =>
+  Math.round(lines.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0) * 100) / 100;
+
+// the reason to reject or cancel a purchase order (Purchase_Order.Reason): required, 2 to 255 characters
+export const poReasonError = (status: 'Rejected' | 'Cancelled', v: string) =>
+  columnErrors(Purchase_Order, { Status: status, Reason: (v ?? '').trim() }).Reason ?? '';

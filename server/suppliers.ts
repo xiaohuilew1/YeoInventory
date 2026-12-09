@@ -1,142 +1,102 @@
+// Suppliers and purchase orders. A purchase order moves Draft → Awaiting Approval → Approved → Received;
+// the business owner may reject one (Rejected, with a reason; it can be edited and sent again) and anyone running
+// purchasing may cancel one with a reason any time before it is received (Cancelled).
+// Drafts are made by the system when ingredients run low (server/drafts.ts) or by hand.
 import { Router } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
-import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, Person, MAX_AMOUNT, MAX_QTY } from './db';
+import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, recordId, Person, MAX_QTY } from './db';
 import { readForm, hasErrors, phoneE164 } from '../shared/validate';
-import { checkSupplier, suggestedQty, restockLevel } from '../shared/suppliers';
+import { checkSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
 import { expiryError } from '../shared/ingredients';
-import { reasonError } from '../shared/orders';
-import { Purchase_Order, columnErrors, today, now } from '../shared/schemas';
+import { Purchase_Order, Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
 import { auditRoute } from './audit';
 import { receiveBatch } from './stock';
 import { notify } from './notify';
+import { OPEN, addDays, createPo, retotal, draftForLow } from './drafts';
+import { only, MANAGERS } from './roles';
 
-// every route here runs after the sign-in check, so res.locals.user is the signed-in user
+// the business owner and administrators run purchasing; the general staff don't see this page
 const router = Router();
-
-// the open statuses: a PO in one of these blocks a new suggestion for the same ingredient
-const OPEN: PoStatus[] = ['Draft', 'Awaiting Approval', 'Approved'];
-
-// the purchase orders of a shop: a PO belongs to the shop of its supplier
-const SHOP_POS = 'SELECT p.PO_ID FROM Purchase_Order p JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID WHERE s.Business_Owner_ID = ?';
-
-// a date some days after another (YYYY-MM-DD)
-function addDays(iso: string, n: number) {
-  const d = new Date(iso + 'T00:00:00');
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-// restock suggestions, worked out live: every active ingredient at or below its minimum that isn't on an open PO
-// (every ingredient has a supplier, so every suggestion has one too)
-async function suggestions(companyId: string) {
-  const [rows] = await db.query<any[]>(
-    `SELECT i.Ingredient_ID AS ingredientId, i.Ingredient_Name AS name, i.Ingredient_ID AS sku, i.Unit AS unit,
-            i.Minimum_Stock_Level AS min, i.Unit_Price AS cost, i.Category AS category, i.Quantity AS stock,
-            s.Supplier_ID AS supplierId, s.Supplier_Name AS supplier
-     FROM Ingredient i JOIN Supplier s ON s.Supplier_ID = i.Supplier_ID
-     WHERE i.Business_Owner_ID = ? AND i.Status = 'Active' AND i.Quantity <= i.Minimum_Stock_Level
-       AND i.Ingredient_ID NOT IN (SELECT l.Ingredient_ID FROM Purchase_Order_Line l JOIN Purchase_Order p ON p.PO_ID = l.PO_ID
-                                   WHERE p.Status IN (?) AND p.PO_ID IN (${SHOP_POS}))
-     ORDER BY i.Ingredient_Name`, [companyId, OPEN, companyId]);
-  // a suggestion never asks for more than a PO line holds (9,999,999.999)
-  return rows.map(r => ({ ...r, suggested: Math.min(MAX_QTY, suggestedQty(r.stock, r.min)), level: restockLevel(r.stock, r.min) }));
-}
+router.use(only(...MANAGERS));
 
 // ---------- the page ----------
 
-// everything the page shows: suggestions, purchase orders, the directory, and the letterhead details
+// everything the page shows: purchase orders with their lines, the directory with linked ingredients,
+// the active ingredients that can go on a purchase order, and the letterhead details
 router.get('/', async (req, res) => {
-  const user = res.locals.user, companyId = user.company_id;
+  const user: Person = res.locals.user, companyId = user.company_id;
   const [suppliers] = await db.query<any[]>(
-    `SELECT Supplier_ID AS id, Supplier_ID AS code, Supplier_Name AS name, Contact_Person AS contact, Phone_No AS phone,
-            Email AS email, Lead_Time_Days AS leadTime, Payment_Terms AS terms
-     FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Supplier_Name`, [companyId]);
+    `SELECT s.Supplier_ID AS id, s.Supplier_Name AS name, s.Contact_Person AS contact, s.Phone_No AS phone, s.Email AS email,
+            s.Lead_Time_Days AS leadTime, s.Payment_Terms AS terms, s.Status = 'Archived' AS archived,
+            (SELECT COUNT(*) FROM Purchase_Order p WHERE p.Supplier_ID = s.Supplier_ID AND p.Status IN (?)) AS openPos,
+            (SELECT COUNT(*) FROM Purchase_Order p WHERE p.Supplier_ID = s.Supplier_ID) AS allPos
+     FROM Supplier s WHERE s.Business_Owner_ID = ? ORDER BY s.Supplier_Name`, [OPEN, companyId]);
   const [ingredients] = await db.query<any[]>(
-    'SELECT Ingredient_ID AS id, Ingredient_Name AS name, Supplier_ID AS supplierId FROM Ingredient WHERE Business_Owner_ID = ? ORDER BY Ingredient_Name', [companyId]);
-  // who drafted it comes from the PO's Create line in the audit trail; who decided is its Business_Owner_ID
+    `SELECT Ingredient_ID AS id, Ingredient_Name AS name, Unit AS unit, Unit_Price AS price, Quantity AS stock,
+            Minimum_Stock_Level AS min, Supplier_ID AS supplierId, Status = 'Archived' AS archived
+     FROM Ingredient WHERE Business_Owner_ID = ? ORDER BY Ingredient_Name`, [companyId]);
+  // who drafted it comes from the PO's Create line in the audit trail (the system, or a person)
   const [pos] = await db.query<any[]>(
-    `SELECT p.PO_ID AS id, p.PO_No AS code, p.Status AS status, p.Rejection_Reason AS rejectReason, p.PO_Date AS createdAt,
+    `SELECT p.PO_ID AS id, p.PO_No AS code, p.Status AS status, p.Reason AS reason, p.PO_Date AS createdAt,
             p.Expected_Delivery_Date AS expected, p.Decision_Date AS decidedAt, p.Total_Amount AS total,
             p.Supplier_ID AS supplierId, s.Supplier_Name AS supplier, s.Contact_Person AS contact, s.Phone_No AS phone,
-            s.Lead_Time_Days AS leadTime, s.Payment_Terms AS terms,
-            (SELECT ${whoSql('a')} FROM Audit_Log a WHERE a.Table_Name = 'Purchase_Order' AND a.Record_ID = p.PO_ID AND a.Action = 'Create' LIMIT 1) AS byName,
-            (SELECT Owner_Name FROM Business_Owner b WHERE b.Business_Owner_ID = p.Business_Owner_ID) AS approvedBy
+            s.Email AS supplierEmail, s.Lead_Time_Days AS leadTime, s.Payment_Terms AS terms,
+            (SELECT IF(a.New_Value LIKE '%"By":"System"%', 'System', ${whoSql('a')}) FROM Audit_Log a
+              WHERE a.Table_Name = 'Purchase_Order' AND a.Record_ID = p.PO_ID AND a.Action = 'Create' LIMIT 1) AS byName,
+            (SELECT ${whoSql('a')} FROM Audit_Log a WHERE a.Table_Name = 'Purchase_Order' AND a.Record_ID = p.PO_ID
+              AND a.New_Value LIKE '%"Status":"Awaiting Approval"%' ORDER BY a.Log_ID DESC LIMIT 1) AS submittedBy,
+            (SELECT ${whoSql('a')} FROM Audit_Log a WHERE a.Table_Name = 'Purchase_Order' AND a.Record_ID = p.PO_ID
+              AND (a.New_Value LIKE '%"Status":"Approved"%' OR a.New_Value LIKE '%"Status":"Rejected"%') ORDER BY a.Log_ID DESC LIMIT 1) AS decidedBy
      FROM Purchase_Order p JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID
-     WHERE s.Business_Owner_ID = ? AND p.Status <> 'Cancelled' ORDER BY p.PO_No DESC`, [companyId]);
+     WHERE p.Business_Owner_ID = ? ORDER BY p.PO_No DESC`, [companyId]);
   const [lines] = await db.query<any[]>(
-    `SELECT l.PO_ID AS poId, l.Ingredient_ID AS id, l.Ingredient_ID AS ingredientId, i.Ingredient_Name AS name, i.Unit AS unit,
-            l.Quantity_Ordered AS qty, l.Quantity_Received AS received, l.Unit_Price AS unitCost
-     FROM Purchase_Order_Line l JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID
-     WHERE i.Business_Owner_ID = ? ORDER BY i.Ingredient_Name`, [companyId]);
+    `SELECT l.PO_ID AS poId, l.Ingredient_ID AS ingredientId, i.Ingredient_Name AS name, i.Unit AS unit,
+            l.Quantity_Ordered AS qty, l.Quantity_Received AS received, l.Unit_Price AS price
+     FROM Purchase_Order_Line l JOIN Purchase_Order p ON p.PO_ID = l.PO_ID JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID
+     WHERE p.Business_Owner_ID = ? ORDER BY i.Ingredient_Name`, [companyId]);
   const [[company]] = await db.query<any[]>(
     'SELECT Company_Name AS name, Company_Address AS address, Company_Contact_No AS phone, Email AS email FROM Business_Owner WHERE Business_Owner_ID = ?', [companyId]);
 
-  for (const s of suppliers) s.ingredients = ingredients.filter(i => i.supplierId === s.id).map(({ id, name }) => ({ id, name }));
-  for (const p of pos) p.lines = lines.filter(l => l.poId === p.id).map(({ poId, ...l }) => l);
-  res.json({
-    suggestions: await suggestions(companyId), pos, suppliers, company,
-    ingredients: ingredients.map(({ id, name }) => ({ id, name })),
-    isOwner: user.kind === 'BO',
-  });
-});
-
-// ---------- restock suggestions ----------
-
-// turn the chosen suggestions into draft purchase orders, one per supplier
-router.post('/drafts', async (req, res) => {
-  const user = res.locals.user;
-  const ids: string[] = Array.isArray(req.body.ingredientIds) ? req.body.ingredientIds.map(String) : [];
-  // only current suggestions (quantities and prices are worked out here, not taken from the browser)
-  const chosen = (await suggestions(user.company_id)).filter(s => ids.includes(s.ingredientId));
-  if (!chosen.length) return res.status(400).json({ error: 'Those items no longer need restocking.' });
-  // each supplier's PO total must fit Purchase_Order.Total_Amount (up to RM 99,999,999.99)
-  for (const supplierId of new Set(chosen.map(s => s.supplierId))) {
-    const total = r2(chosen.filter(x => x.supplierId === supplierId).reduce((s, x) => s + x.suggested * x.cost, 0));
-    if (total > MAX_AMOUNT) return res.status(400).json({ error: 'That purchase order would be over RM 99,999,999.99 · order fewer items at a time.' });
+  for (const g of ingredients) g.archived = !!g.archived;
+  for (const s of suppliers) {
+    s.archived = !!s.archived;
+    s.openPos = Number(s.openPos);
+    s.allPos = Number(s.allPos);
+    s.ingredients = ingredients.filter(i => i.supplierId === s.id).map(({ id, name, unit, price, archived }) => ({ id, name, unit, price, archived }));
   }
-
-  const codes = await transaction(async conn => {
-    const made: string[] = [];
-    for (const supplierId of [...new Set(chosen.map(s => s.supplierId))]) {
-      const mine = chosen.filter(x => x.supplierId === supplierId);
-      // PO_No is unique across the whole system: the next number after the highest one, PO-0001 …
-      const row = {
-        PO_ID: await nextId(conn, 'Purchase_Order', 'PO_ID', 'PO', 5), PO_No: await nextId(conn, 'Purchase_Order', 'PO_No', 'PO-', 4),
-        PO_Date: today(), Expected_Delivery_Date: null, Total_Amount: r2(mine.reduce((s, x) => s + x.suggested * x.cost, 0)),
-        Status: 'Draft', Rejection_Reason: null, Decision_Date: null, Supplier_ID: supplierId, Business_Owner_ID: null,
-      };
-      const bad = columnErrors(Purchase_Order, row);
-      if (Object.keys(bad).length) throw new Error('Purchase_Order row failed its schema: ' + JSON.stringify(bad));
-      await conn.query('INSERT INTO Purchase_Order SET ?', [row]);
-      await logAudit(conn, user, 'Create', 'Purchase_Order', row.PO_ID, null, row);
-      for (const s of mine) {
-        const line = { PO_ID: row.PO_ID, Ingredient_ID: s.ingredientId, Quantity_Ordered: r3(s.suggested), Quantity_Received: 0, Unit_Price: s.cost };
-        await conn.query('INSERT INTO Purchase_Order_Line SET ?', [line]);
-        await logAudit(conn, user, 'Create', 'Purchase_Order_Line', `${row.PO_ID}/${s.ingredientId}`, null, line);
-      }
-      made.push(row.PO_No);
-    }
-    return made;
+  for (const p of pos) {
+    p.lines = lines.filter(l => l.poId === p.id).map(({ poId, ...l }) => {
+      const g = ingredients.find(i => i.id === l.ingredientId);
+      // how the system would size this line now: twice the minimum, less the stock
+      return { ...l, working: g ? suggestionWorking(Number(g.stock), Number(g.min), g.unit) : '' };
+    });
+  }
+  // the low ingredients and where each one is being ordered
+  const low = ingredients.filter(g => !g.archived && Number(g.stock) <= Number(g.min)).map(g => {
+    const on = pos.find(p => OPEN.includes(p.status) && p.lines.some((l: any) => l.ingredientId === g.id));
+    const s = suppliers.find(x => x.id === g.supplierId);
+    return { id: g.id, name: g.name, unit: g.unit, stock: g.stock, min: g.min, level: restockLevel(Number(g.stock), Number(g.min)),
+      supplier: s?.name ?? '', supplierArchived: !!s?.archived, poId: on?.id ?? null, poCode: on?.code ?? null, poStatus: on?.status ?? null };
   });
-  res.json({ codes });
+  res.json({ pos, suppliers, low, company, isOwner: user.kind === 'BO',
+    ingredients: ingredients.filter(g => !g.archived).map(({ id, name, unit, price, supplierId, stock, min }) => ({ id, name, unit, price, supplierId, stock, min })) });
 });
 
 // ---------- purchase orders ----------
 
-// load one PO of this shop and lock it for the rest of the transaction
+// load one PO of this company and lock it for the rest of the transaction
 async function lockPo(conn: PoolConnection, companyId: string, id: unknown) {
   const [[row]] = await conn.query<any[]>(
-    `SELECT p.*, s.Supplier_Name AS supplier, s.Lead_Time_Days AS leadDays,
-            (SELECT ${whoSql('a')} FROM Audit_Log a WHERE a.Table_Name = 'Purchase_Order' AND a.Record_ID = p.PO_ID AND a.Action = 'Create' LIMIT 1) AS byName
+    `SELECT p.*, s.Supplier_Name AS supplier, s.Lead_Time_Days AS leadDays, s.Status AS supplierStatus
      FROM Purchase_Order p JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID
-     WHERE p.PO_ID = ? AND s.Business_Owner_ID = ? FOR UPDATE`, [idOf(id, ID.po), companyId]);
+     WHERE p.PO_ID = ? AND p.Business_Owner_ID = ? FOR UPDATE`, [idOf(id, ID.po), companyId]);
   return row ?? null;
 }
 
 // change a PO's columns, after checking the new row against the Purchase_Order schema, with its audit line
 async function updatePo(conn: PoolConnection, who: Person, po: any, next: Record<string, unknown>) {
-  const { supplier, leadDays, byName, ...current } = po;
+  const { supplier, leadDays, supplierStatus, ...current } = po;
   const bad = columnErrors(Purchase_Order, { ...current, ...next });
   if (Object.keys(bad).length) return Object.values(bad)[0] as string;
   await conn.query('UPDATE Purchase_Order SET ? WHERE PO_ID = ?', [next, po.PO_ID]);
@@ -147,7 +107,7 @@ async function updatePo(conn: PoolConnection, who: Person, po: any, next: Record
 
 // move a PO from one status to the next, after a check; the change function does the actual work
 async function step(req: any, res: any, from: PoStatus[], change: (conn: PoolConnection, po: any) => Promise<Record<string, any> | string>) {
-  const user = res.locals.user;
+  const user: Person = res.locals.user;
   const result = await transaction(async conn => {
     const po = await lockPo(conn, user.company_id, req.params.id);
     if (!po || !from.includes(po.Status)) return 'This purchase order has already moved on. Refresh to see its status.';
@@ -158,165 +118,272 @@ async function step(req: any, res: any, from: PoStatus[], change: (conn: PoolCon
   res.json(result);
 }
 
-// any staff member: submit a draft for the business owner's approval (Draft → Awaiting Approval)
-router.post('/po/:id/submit', (req, res) => step(req, res, ['Draft'], async (conn, po) => {
-  const user = res.locals.user;
-  const error = await updatePo(conn, user, po, { Status: 'Awaiting Approval' });
-  if (!error) await notify(conn, { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} is awaiting your approval`,
-    body: `${user.name.split(' ')[0]} · ${po.supplier} · RM ${Number(po.Total_Amount).toFixed(2)}`, link: '/suppliers' });
-  return error || { code: po.PO_No };
+// read the lines of a PO form: { ingredientId, qty, price }
+function readPoLines(body: any): PoLineInput[] {
+  const list = Array.isArray(body.lines) ? body.lines.slice(0, 51) : [];
+  return list.map((l: any) => ({ ingredientId: String(l?.ingredientId ?? ''), qty: String(l?.qty ?? ''), price: String(l?.price ?? '') }));
+}
+
+// check a PO form against the supplier's active ingredients: { errors } or nothing
+async function poFormErrors(companyId: string, supplierId: string, lines: PoLineInput[], expected: string, poDate: string) {
+  const [ings] = await db.query<any[]>("SELECT Ingredient_ID AS id FROM Ingredient WHERE Business_Owner_ID = ? AND Supplier_ID = ? AND Status = 'Active'", [companyId, supplierId]);
+  const { rows, all } = checkPoLines(lines, ings.map(i => i.id));
+  const errors: Record<string, string> = {};
+  rows.forEach((e, k) => { if (e) errors['line' + k] = e; });
+  if (all) errors.poLines = all;
+  if (!isRealDate(expected)) errors.poExpected = 'Choose the expected delivery date';
+  else if (expected < poDate) errors.poExpected = 'Delivery can’t be before the PO date';
+  return errors;
+}
+
+// replace a PO's lines with the form's (added, changed and removed lines each get an audit line), then its total
+async function saveLines(conn: PoolConnection, who: Person, poId: string, lines: PoLineInput[]) {
+  const [before] = await conn.query<any[]>('SELECT * FROM Purchase_Order_Line WHERE PO_ID = ?', [poId]);
+  for (const old of before.filter(b => !lines.some(l => l.ingredientId === b.Ingredient_ID))) {
+    await logAudit(conn, who, 'Delete', 'Purchase_Order_Line', recordId(poId, old.Ingredient_ID), old, null);
+    await conn.query('DELETE FROM Purchase_Order_Line WHERE PO_ID = ? AND Ingredient_ID = ?', [poId, old.Ingredient_ID]);
+  }
+  for (const l of lines) {
+    const next = { Quantity_Ordered: r3(Number(l.qty)), Unit_Price: r2(Number(l.price)) };
+    const old = before.find(b => b.Ingredient_ID === l.ingredientId), key = recordId(poId, l.ingredientId);
+    if (!old) {
+      const row = { PO_ID: poId, Ingredient_ID: l.ingredientId, ...next, Quantity_Received: 0 };
+      await conn.query('INSERT INTO Purchase_Order_Line SET ?', [row]);
+      await logAudit(conn, who, 'Create', 'Purchase_Order_Line', key, null, row);
+    } else {
+      const diff = changes(old, next);
+      if (diff) {
+        await conn.query('UPDATE Purchase_Order_Line SET ? WHERE PO_ID = ? AND Ingredient_ID = ?', [next, poId, l.ingredientId]);
+        await logAudit(conn, who, 'Update', 'Purchase_Order_Line', key, diff.old, diff.new);
+      }
+    }
+  }
+  return retotal(conn, who, poId);
+}
+
+// create a purchase order by hand: a supplier, its ingredients with quantities and unit prices, the expected delivery
+router.post('/po', async (req, res) => {
+  const user: Person = res.locals.user;
+  const [[sup]] = await db.query<any[]>("SELECT * FROM Supplier WHERE Supplier_ID = ? AND Business_Owner_ID = ? AND Status = 'Active'",
+    [idOf(req.body.supplierId, ID.supplier), user.company_id]);
+  if (!sup) return res.status(400).json({ errors: { poSupplier: 'Choose a supplier' } });
+  const lines = readPoLines(req.body), expected = String(req.body.expected ?? '');
+  const errors = await poFormErrors(user.company_id, sup.Supplier_ID, lines, expected, today());
+  if (hasErrors(errors)) return res.status(400).json({ errors });
+  const code = await transaction(async conn => {
+    const po = await createPo(conn, user, { id: sup.Supplier_ID, leadDays: sup.Lead_Time_Days });
+    if (expected !== po.Expected_Delivery_Date) {
+      await conn.query('UPDATE Purchase_Order SET Expected_Delivery_Date = ? WHERE PO_ID = ?', [expected, po.PO_ID]);
+      await logAudit(conn, user, 'Update', 'Purchase_Order', po.PO_ID, { Expected_Delivery_Date: po.Expected_Delivery_Date }, { Expected_Delivery_Date: expected });
+    }
+    await saveLines(conn, user, po.PO_ID, lines);
+    return po.PO_No;
+  });
+  res.json({ ok: true, code, message: `${code} saved as a draft` });
+});
+
+// edit a Draft or Rejected purchase order: its lines and expected delivery
+router.put('/po/:id', (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
+  const user: Person = res.locals.user;
+  const lines = readPoLines(req.body), expected = String(req.body.expected ?? '');
+  const errors = await poFormErrors(user.company_id, po.Supplier_ID, lines, expected, po.PO_Date);
+  if (hasErrors(errors)) return { errors };
+  if (expected !== po.Expected_Delivery_Date) {
+    const error = await updatePo(conn, user, po, { Expected_Delivery_Date: expected });
+    if (error) return error;
+  }
+  await saveLines(conn, user, po.PO_ID, lines);
+  return { ok: true, code: po.PO_No, message: `${po.PO_No} updated` };
 }));
 
-// business owner only: approve (Awaiting Approval → Approved, expected on today + the supplier's lead time)
+// submit a draft, or send a rejected one again after editing it, for the business owner's approval
+// (→ Awaiting Approval; sending again clears the rejection reason and decision date)
+router.post('/po/:id/submit', (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
+  const user: Person = res.locals.user;
+  const [[n]] = await conn.query<any[]>('SELECT COUNT(*) AS n FROM Purchase_Order_Line WHERE PO_ID = ?', [po.PO_ID]);
+  if (!Number(n.n)) return 'Add at least one ingredient before submitting';
+  if (po.supplierStatus !== 'Active') return `${po.supplier} is archived · restore the supplier first`;
+  const error = await updatePo(conn, user, po, { Status: 'Awaiting Approval', Reason: null, Decision_Date: null });
+  if (!error && user.kind !== 'BO') await notify(conn, { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} is awaiting your approval`,
+    body: `${user.name.split(' ')[0]} · ${po.supplier} · RM ${Number(po.Total_Amount).toFixed(2)}`, link: '/suppliers' });
+  return error || { ok: true, code: po.PO_No, message: `${po.PO_No} submitted` };
+}));
+
+// business owner only: approve (Awaiting Approval → Approved, expected after the supplier's lead time from today)
 // or reject (Awaiting Approval → Rejected) with a reason
 router.post('/po/:id/:decision', (req, res, next) => {
   const decision = req.params.decision;
   if (decision !== 'approve' && decision !== 'reject') return next();
-  const user = res.locals.user;
+  const user: Person = res.locals.user;
   if (user.kind !== 'BO') return res.status(403).json({ error: 'Only the business owner can approve or reject purchase orders.' });
   const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
-  if (decision === 'reject' && reasonError(reason)) return res.status(400).json({ errors: { apReason: reasonError(reason) } });
+  if (decision === 'reject' && poReasonError('Rejected', reason)) return res.status(400).json({ errors: { apReason: poReasonError('Rejected', reason) } });
 
   return step(req, res, ['Awaiting Approval'], async (conn, po) => {
-    const decided = { Decision_Date: now(), Business_Owner_ID: user.id };
+    const expected = addDays(today(), po.leadDays);
     const error = decision === 'approve'
-      ? await updatePo(conn, user, po, { Status: 'Approved', ...decided, Expected_Delivery_Date: addDays(today(), po.leadDays) })
-      : await updatePo(conn, user, po, { Status: 'Rejected', ...decided, Rejection_Reason: reason });
+      ? await updatePo(conn, user, po, { Status: 'Approved', Decision_Date: now(), Expected_Delivery_Date: expected })
+      : await updatePo(conn, user, po, { Status: 'Rejected', Decision_Date: now(), Reason: reason });
     if (!error) await notify(conn, decision === 'approve'
-      ? { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was approved`, body: `${po.supplier} · expected ${addDays(today(), po.leadDays)}`, link: '/suppliers' }
+      ? { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was approved`, body: `${po.supplier} · expected ${expected}`, link: '/suppliers' }
       : { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} was rejected`, body: `${po.supplier} · ${reason}`, link: '/suppliers' });
-    return error || { code: po.PO_No, supplier: po.supplier, by: po.byName };
+    return error || { ok: true, code: po.PO_No, supplier: po.supplier, message: `${po.PO_No} ${decision === 'approve' ? 'approved' : 'rejected'}` };
   });
 });
 
-// mark an approved PO received (Approved → Received): every line goes into stock as a new batch with its expiry date
+// record the goods received for an approved PO (one delivery): per line the quantity received (up to what was
+// ordered) and its expiry date (or none). Each line with a quantity becomes a batch and a Restock movement, and
+// the ingredient's unit price becomes the price paid. Then the PO is Received.
 router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async (conn, po) => {
-  const user = res.locals.user;
+  const user: Person = res.locals.user;
   const [lines] = await conn.query<any[]>(
-    `SELECT l.*, i.Ingredient_Name AS name, i.Unit AS unit FROM Purchase_Order_Line l JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID
-     WHERE l.PO_ID = ? ORDER BY i.Ingredient_Name`, [po.PO_ID]);
-  const expiries = req.body.expiries ?? {};
+    `SELECT l.*, i.Ingredient_Name AS name, i.Unit AS unit, i.Unit_Price AS currentPrice, i.Quantity AS stock
+     FROM Purchase_Order_Line l JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID WHERE l.PO_ID = ? ORDER BY i.Ingredient_Name FOR UPDATE`, [po.PO_ID]);
+  const got = req.body.lines ?? {};
+  const read = (id: string) => ({ qty: String(got[id]?.qty ?? '').trim(), expiry: String(got[id]?.expiry ?? '').trim() });
 
-  // check every expiry date first (each line's batch is received today)
+  // check every line first (each line's batch is received today)
   const errors: Record<string, string> = {};
   for (const l of lines) {
-    const e = expiryError(typeof expiries[l.Ingredient_ID] === 'string' ? expiries[l.Ingredient_ID] : '');
+    const { qty, expiry } = read(l.Ingredient_ID);
+    const q = columnErrors(Purchase_Order_Line, { Quantity_Received: qty, Quantity_Ordered: String(l.Quantity_Ordered) });
+    if (q.Quantity_Received) errors['qty' + l.Ingredient_ID] = q.Quantity_Received;
+    else if (r3(Number(l.stock) + Number(qty)) > MAX_QTY) errors['qty' + l.Ingredient_ID] = `${l.name} would go over 9,999,999.999 ${l.unit} in stock`;
+    const e = Number(qty) > 0 ? expiryError(expiry) : '';
     if (e) errors['exp' + l.Ingredient_ID] = e;
   }
+  if (!hasErrors(errors) && lines.every(l => !(Number(read(l.Ingredient_ID).qty) > 0))) errors.rcvAll = 'Enter the quantity received for at least one line';
   if (hasErrors(errors)) return { errors };
 
-  // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
+  const added: { name: string; unit: string; qty: number }[] = [];
   for (const l of lines) {
-    const [[g]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ?', [l.Ingredient_ID]);
-    if (r3(g.Quantity + l.Quantity_Ordered) > MAX_QTY) return `${l.name} would go over 9,999,999.999 ${l.unit} in stock`;
-  }
-
-  // one new batch (with this PO) and one Restock movement per line; the whole quantity ordered arrives
-  for (const l of lines) {
-    await receiveBatch(conn, user, { ingredientId: l.Ingredient_ID, qty: l.Quantity_Ordered, expiry: expiries[l.Ingredient_ID], poId: po.PO_ID, note: po.PO_No });
-    await conn.query('UPDATE Purchase_Order_Line SET Quantity_Received = Quantity_Ordered WHERE PO_ID = ? AND Ingredient_ID = ?', [po.PO_ID, l.Ingredient_ID]);
-    await logAudit(conn, user, 'Update', 'Purchase_Order_Line', `${po.PO_ID}/${l.Ingredient_ID}`, { Quantity_Received: l.Quantity_Received }, { Quantity_Received: l.Quantity_Ordered });
+    const { qty, expiry } = read(l.Ingredient_ID);
+    const q = r3(Number(qty));
+    if (q > 0) {
+      await receiveBatch(conn, user, { ingredientId: l.Ingredient_ID, qty: q, expiry: expiry || null, poId: po.PO_ID, note: po.PO_No });
+      added.push({ name: l.name, unit: l.unit, qty: q });
+    }
+    await conn.query('UPDATE Purchase_Order_Line SET Quantity_Received = ? WHERE PO_ID = ? AND Ingredient_ID = ?', [q, po.PO_ID, l.Ingredient_ID]);
+    if (q !== Number(l.Quantity_Received)) {
+      await logAudit(conn, user, 'Update', 'Purchase_Order_Line', recordId(po.PO_ID, l.Ingredient_ID), { Quantity_Received: Number(l.Quantity_Received) }, { Quantity_Received: q });
+    }
+    // the price paid becomes the ingredient's unit price
+    if (q > 0 && Number(l.Unit_Price) !== Number(l.currentPrice)) {
+      await conn.query('UPDATE Ingredient SET Unit_Price = ? WHERE Ingredient_ID = ?', [l.Unit_Price, l.Ingredient_ID]);
+      await logAudit(conn, user, 'Update', 'Ingredient', l.Ingredient_ID, { Unit_Price: Number(l.currentPrice) }, { Unit_Price: Number(l.Unit_Price) });
+    }
   }
   const error = await updatePo(conn, user, po, { Status: 'Received' });
-  if (!error) await notify(conn, { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was received`,
-    body: `${po.supplier} · ${lines.length} ${lines.length === 1 ? 'item' : 'items'} added to stock`, link: '/suppliers' });
-  return error || { code: po.PO_No, lines: lines.map(l => ({ name: l.name, unit: l.unit, qty: l.Quantity_Ordered })) };
+  if (error) return error;
+  // anything still low after the delivery goes on a new draft
+  for (const l of lines) await draftForLow(conn, l.Ingredient_ID);
+  await notify(conn, { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was received`,
+    body: `${po.supplier} · ${added.length} ${added.length === 1 ? 'item' : 'items'} added to stock`, link: '/suppliers' });
+  return { ok: true, code: po.PO_No, lines: added, message: 'Stock updated' };
 }));
 
-// cancel a draft, submitted or approved PO (nothing was received): Status "Cancelled"
-router.post('/po/:id/cancel', (req, res) => step(req, res, OPEN, async (conn, po) => {
-  const error = await updatePo(conn, res.locals.user, po, { Status: 'Cancelled' });
-  return error || { code: po.PO_No };
-}));
+// cancel a purchase order with a reason, any time before it is received (→ Cancelled)
+router.post('/po/:id/cancel', (req, res) => {
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const error = poReasonError('Cancelled', reason);
+  if (error) return res.status(400).json({ errors: { cancelReason: error } });
+  return step(req, res, ['Draft', 'Awaiting Approval', 'Approved', 'Rejected'], async (conn, po) => {
+    const e = await updatePo(conn, res.locals.user, po, { Status: 'Cancelled', Reason: reason });
+    return e || { ok: true, code: po.PO_No, message: `${po.PO_No} cancelled` };
+  });
+});
 
 // ---------- supplier directory ----------
 
-// read the supplier form and its linked ingredient ids from the request
-function readSupplier(body: any) {
-  const ids: string[] = Array.isArray(body.ingredientIds) ? [...new Set<string>(body.ingredientIds.map(String))] : [];
-  return { f: readForm(body), ids };
-}
-
-// the lists the supplier check needs: other supplier names, this shop's ingredients, and the ones this supplier already has
+// the lists the supplier check needs: other supplier names (capital letters ignored)
 async function supplierContext(companyId: string, exceptId: string) {
   const [names] = await db.query<any[]>('SELECT LOWER(Supplier_Name) AS n FROM Supplier WHERE Business_Owner_ID = ? AND Supplier_ID <> ?', [companyId, exceptId]);
-  const [ings] = await db.query<any[]>('SELECT Ingredient_ID AS id, Supplier_ID AS sup FROM Ingredient WHERE Business_Owner_ID = ?', [companyId]);
-  return { names: names.map(r => r.n), ingredientIds: ings.map(r => r.id), linked: exceptId ? ings.filter(r => r.sup === exceptId).map(r => r.id) : [] };
+  return { names: names.map(r => r.n) };
 }
 
 // the Supplier columns the form fills in
 const columnsOf = (f: Record<string, string>) => ({
   Supplier_Name: f.supName.trim(), Contact_Person: f.supContact.trim(), Phone_No: phoneE164(f.supCountry, f.supPhone.trim()),
-  Email: f.supEmail.trim(), Lead_Time_Days: Number(f.supLead), Payment_Terms: f.supTerms,
+  Email: f.supEmail.trim().toLowerCase(), Lead_Time_Days: Number(f.supLead), Payment_Terms: f.supTerms,
 });
 
-// link these ingredients to a supplier (each move logged on the ingredient). Every ingredient always has a
-// supplier (Ingredient.Supplier_ID is NOT NULL), so nothing is ever unlinked here: an ingredient leaves a
-// supplier only by being linked to another one.
-async function linkIngredients(conn: PoolConnection, who: Person, supplierId: string, ids: string[]) {
-  if (!ids.length) return;
-  const [rows] = await conn.query<any[]>(
-    'SELECT Ingredient_ID AS id, Supplier_ID AS sup FROM Ingredient WHERE Business_Owner_ID = ? AND Ingredient_ID IN (?) AND Supplier_ID <> ? FOR UPDATE',
-    [who.company_id, ids, supplierId]);
-  for (const r of rows) {
-    await conn.query('UPDATE Ingredient SET Supplier_ID = ? WHERE Ingredient_ID = ?', [supplierId, r.id]);
-    await logAudit(conn, who, 'Update', 'Ingredient', r.id, { Supplier_ID: r.sup }, { Supplier_ID: supplierId });
-  }
+// load one supplier of this company
+async function findSupplier(companyId: string, id: unknown) {
+  const [[sup]] = await db.query<any[]>('SELECT * FROM Supplier WHERE Supplier_ID = ? AND Business_Owner_ID = ?', [idOf(id, ID.supplier), companyId]);
+  return sup ?? null;
 }
 
-// add a supplier (it may have no ingredients yet)
+// add a supplier (its ingredients are linked from each ingredient's form)
 router.post('/directory', async (req, res) => {
-  const user = res.locals.user;
-  const { f, ids } = readSupplier(req.body);
-  const errors = checkSupplier(f, ids, await supplierContext(user.company_id, ''));
+  const user: Person = res.locals.user;
+  const f = readForm(req.body);
+  const errors = checkSupplier(f, await supplierContext(user.company_id, ''));
   if (hasErrors(errors)) return res.status(400).json({ errors });
   await transaction(async conn => {
-    const row = { Supplier_ID: await nextId(conn, 'Supplier', 'Supplier_ID', 'S', 3), ...columnsOf(f), Status: 'Active', Business_Owner_ID: user.company_id };
+    const row = { Supplier_ID: await nextId(conn, 'Supplier', 'Supplier_ID', 'S', 4), ...columnsOf(f), Status: 'Active', Business_Owner_ID: user.company_id };
     await conn.query('INSERT INTO Supplier SET ?', [row]);
     await logAudit(conn, user, 'Create', 'Supplier', row.Supplier_ID, null, row);
-    await linkIngredients(conn, user, row.Supplier_ID, ids);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: 'Supplier added' });
 });
 
 // edit a supplier
 router.put('/directory/:id', async (req, res) => {
-  const user = res.locals.user;
-  const [[sup]] = await db.query<any[]>("SELECT * FROM Supplier WHERE Supplier_ID = ? AND Business_Owner_ID = ? AND Status = 'Active'", [idOf(req.params.id, ID.supplier), user.company_id]);
+  const user: Person = res.locals.user;
+  const sup = await findSupplier(user.company_id, req.params.id);
   if (!sup) return res.status(404).json({ error: 'That supplier no longer exists.' });
-  const { f, ids } = readSupplier(req.body);
-  const errors = checkSupplier(f, ids, await supplierContext(user.company_id, sup.Supplier_ID));
+  const f = readForm(req.body);
+  const errors = checkSupplier(f, await supplierContext(user.company_id, sup.Supplier_ID));
   if (hasErrors(errors)) return res.status(400).json({ errors });
   await transaction(async conn => {
     const next = columnsOf(f);
     await conn.query('UPDATE Supplier SET ? WHERE Supplier_ID = ?', [next, sup.Supplier_ID]);
     const diff = changes(sup, next);
     if (diff) await logAudit(conn, user, 'Update', 'Supplier', sup.Supplier_ID, diff.old, diff.new);
-    await linkIngredients(conn, user, sup.Supplier_ID, ids);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: 'Supplier updated' });
 });
 
-// remove a supplier: refused while ingredients are still linked to it (move them to another supplier first).
-// One with purchase orders is archived (Status "Archived") so they keep it, otherwise it is deleted.
-router.delete('/directory/:id', async (req, res) => {
-  const user = res.locals.user;
-  const [[sup]] = await db.query<any[]>("SELECT * FROM Supplier WHERE Supplier_ID = ? AND Business_Owner_ID = ? AND Status = 'Active'", [idOf(req.params.id, ID.supplier), user.company_id]);
+// archive a supplier (not while a purchase order of theirs is Draft, Awaiting Approval or Approved) or restore one
+router.post('/directory/:id/:action', async (req, res, next) => {
+  const { action } = req.params;
+  if (action !== 'archive' && action !== 'restore') return next();
+  const user: Person = res.locals.user;
+  const sup = await findSupplier(user.company_id, req.params.id);
   if (!sup) return res.status(404).json({ error: 'That supplier no longer exists.' });
   const result = await transaction(async conn => {
-    const [linked] = await conn.query<any[]>('SELECT Ingredient_Name AS name FROM Ingredient WHERE Supplier_ID = ? ORDER BY Ingredient_Name FOR UPDATE', [sup.Supplier_ID]);
-    if (linked.length) {
-      return { error: `Move its ${linked.length} ${linked.length === 1 ? 'ingredient' : 'ingredients'} to another supplier first · ${linked.slice(0, 3).map(l => l.name).join(', ')}${linked.length > 3 ? ` and ${linked.length - 3} more` : ''}` };
+    if (action === 'archive') {
+      const [[open]] = await conn.query<any[]>('SELECT COUNT(*) AS n FROM Purchase_Order WHERE Supplier_ID = ? AND Status IN (?)', [sup.Supplier_ID, OPEN]);
+      if (Number(open.n)) return { error: `${sup.Supplier_Name} has ${open.n} purchase ${Number(open.n) === 1 ? 'order' : 'orders'} in progress · receive or cancel ${Number(open.n) === 1 ? 'it' : 'them'} first` };
     }
-    const [[pos]] = await conn.query<any[]>('SELECT COUNT(*) AS n FROM Purchase_Order WHERE Supplier_ID = ?', [sup.Supplier_ID]);
-    if (pos.n) {
-      await conn.query("UPDATE Supplier SET Status = 'Archived' WHERE Supplier_ID = ?", [sup.Supplier_ID]);
-      await logAudit(conn, user, 'Update', 'Supplier', sup.Supplier_ID, { Status: 'Active' }, { Status: 'Archived' });
-    } else {
-      await logAudit(conn, user, 'Delete', 'Supplier', sup.Supplier_ID, sup, null);
-      await conn.query('DELETE FROM Supplier WHERE Supplier_ID = ?', [sup.Supplier_ID]);
+    const status = action === 'archive' ? 'Archived' : 'Active';
+    await conn.query('UPDATE Supplier SET Status = ? WHERE Supplier_ID = ?', [status, sup.Supplier_ID]);
+    if (sup.Status !== status) await logAudit(conn, user, 'Update', 'Supplier', sup.Supplier_ID, { Status: sup.Status }, { Status: status });
+    // a restored supplier's low ingredients go on a draft again
+    if (status === 'Active') {
+      const [low] = await conn.query<any[]>("SELECT Ingredient_ID AS id FROM Ingredient WHERE Supplier_ID = ? AND Status = 'Active' AND Quantity <= Minimum_Stock_Level", [sup.Supplier_ID]);
+      for (const l of low) await draftForLow(conn, l.id);
     }
-    return { ok: true };
+    return { ok: true, message: action === 'archive' ? `${sup.Supplier_Name} archived · find it under the Archived filter` : `${sup.Supplier_Name} restored` };
+  });
+  if ('error' in result) return res.status(400).json(result);
+  res.json(result);
+});
+
+// remove a supplier that was never used: no ingredient linked and no purchase order (otherwise archive it)
+router.delete('/directory/:id', async (req, res) => {
+  const user: Person = res.locals.user;
+  const sup = await findSupplier(user.company_id, req.params.id);
+  if (!sup) return res.status(404).json({ error: 'That supplier no longer exists.' });
+  const result = await transaction(async conn => {
+    const [[used]] = await conn.query<any[]>(
+      `SELECT (SELECT COUNT(*) FROM Ingredient WHERE Supplier_ID = ?) AS ings, (SELECT COUNT(*) FROM Purchase_Order WHERE Supplier_ID = ?) AS pos`,
+      [sup.Supplier_ID, sup.Supplier_ID]);
+    if (Number(used.ings)) return { error: `${sup.Supplier_Name} supplies ${used.ings} ${Number(used.ings) === 1 ? 'ingredient' : 'ingredients'} · archive it instead` };
+    if (Number(used.pos)) return { error: `${sup.Supplier_Name} is on past purchase orders · archive it instead` };
+    await logAudit(conn, user, 'Delete', 'Supplier', sup.Supplier_ID, sup, null);
+    await conn.query('DELETE FROM Supplier WHERE Supplier_ID = ?', [sup.Supplier_ID]);
+    return { ok: true, message: `${sup.Supplier_Name} removed` };
   });
   if ('error' in result) return res.status(400).json(result);
   res.json(result);

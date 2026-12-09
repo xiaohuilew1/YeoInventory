@@ -1,78 +1,86 @@
-// Suppliers & restocking: live restock suggestions, purchase orders (draft → submit → approve → receive),
-// the supplier directory and the audit trail. Markup, CSS and copy follow design/suppliers.html.
+// Suppliers & restocking (business owner and administrators): the low ingredients and the draft purchase orders the
+// system makes for them, purchase orders (Draft → Awaiting Approval → Approved → Received, or Rejected / Cancelled
+// with a reason), the supplier directory and the audit trail. Markup, CSS and copy follow design/suppliers.html.
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, User } from './api';
+import { User } from './api';
 import { call, rm, fmtDate, firstName, useModal, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import { fmtQty, todayIso, expiryError } from '../../shared/ingredients';
-import { reasonError } from '../../shared/orders';
-import { checkSupplier, leadTimes, paymentTerms } from '../../shared/suppliers';
-import { leadLabel, type PoStatus } from '../../shared/codes';
+import { checkSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
+import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
 
-// ids follow the data dictionary: I0001 (ingredient), PO00001 (purchase order, numbered PO-0001), S001 (supplier);
-// a PO's status is the stored word (Draft, Awaiting Approval, Approved, Rejected, Received, Cancelled); lead time is whole days
-type Suggestion = {
-  ingredientId: string; name: string; sku: string; category: string; unit: string; stock: number; min: number;
-  cost: number; suggested: number; level: 'crit' | 'low'; supplierId: string; supplier: string;   // every ingredient has a supplier
-};
-type PoLine = { id: string; ingredientId: string; name: string; unit: string; qty: number; unitCost: number };
+// ids follow the data dictionary: S0001 (supplier), I0001 (ingredient), PO000001 (purchase order, numbered PO######)
+type PoLine = { ingredientId: string; name: string; unit: string; qty: number; received: number; price: number; working: string };
 type Po = {
-  id: string; code: string; status: PoStatus; expected: string | null;
-  rejectReason: string | null; createdAt: string; supplier: string; contact: string | null; phone: string;
-  leadTime: number; terms: string; byName: string; approvedBy: string | null; lines: PoLine[];
+  id: string; code: string; status: PoStatus; reason: string | null; createdAt: string; expected: string | null; decidedAt: string | null;
+  total: number; supplierId: string; supplier: string; contact: string | null; phone: string; supplierEmail: string; leadTime: number; terms: string;
+  byName: string | null; submittedBy: string | null; decidedBy: string | null; lines: PoLine[];
 };
-type Supplier = { id: string; code: string; name: string; contact: string | null; phone: string; email: string; leadTime: number; terms: string; ingredients: { id: string; name: string }[] };
+type Supplier = {
+  id: string; name: string; contact: string; phone: string; email: string; leadTime: number; terms: string; archived: boolean;
+  openPos: number; allPos: number; ingredients: { id: string; name: string; unit: string; price: number; archived: boolean }[];
+};
+type Low = {
+  id: string; name: string; unit: string; stock: number; min: number; level: 'crit' | 'low'; supplier: string; supplierArchived: boolean;
+  poId: string | null; poCode: string | null; poStatus: PoStatus | null;
+};
+type Ing = { id: string; name: string; unit: string; price: number; supplierId: string; stock: number; min: number };
 type Data = {
-  suggestions: Suggestion[]; pos: Po[]; suppliers: Supplier[]; ingredients: { id: string; name: string }[];
+  pos: Po[]; suppliers: Supplier[]; low: Low[]; ingredients: Ing[];
   company: { name: string; address: string; phone: string; email: string }; isOwner: boolean;
 };
+type ModalName = 'po' | 'sup' | 'delsup' | 'archsup' | 'pdf' | 'recv' | 'cancel';
 
 // call the suppliers API
 const send = (method: string, path: string, body?: object) => call('/api/suppliers', method, path, body);
 
-// a PO's total
-const poTotal = (p: Po) => p.lines.reduce((s, l) => s + l.qty * l.unitCost, 0);
+// the badge class of each status
+const BADGE: Record<PoStatus, string> = {
+  Draft: 'draft', 'Awaiting Approval': 'await', Approved: 'conf', Rejected: 'rej', Received: 'recv', Cancelled: 'canc',
+};
+const StatusBadge = ({ s }: { s: PoStatus }) => <span className={'stbadge ' + BADGE[s]}><i></i>{s}</span>;
 
 // "Chicken breast · 15 kg +1 more"
-const poSummary = (p: Po) => `${p.lines[0].name} · ${fmtQty(p.lines[0].qty)} ${p.lines[0].unit}` + (p.lines.length > 1 ? ` +${p.lines.length - 1} more` : '');
+const poSummary = (p: Po) => !p.lines.length ? 'No items'
+  : `${p.lines[0].name} · ${fmtQty(p.lines[0].qty)} ${p.lines[0].unit}` + (p.lines.length > 1 ? ` +${p.lines.length - 1} more` : '');
 
-// the PO groups, in the mock's order: [status, heading, badge class]
-const GROUPS: [PoStatus, string, string][] = [
-  ['Awaiting Approval', 'Awaiting approval', 'await'], ['Draft', 'Drafts', 'draft'], ['Approved', 'Approved · arriving', 'conf'],
-  ['Received', 'Received', 'recv'], ['Rejected', 'Rejected', 'rej'],
-];
-const OPEN: PoStatus[] = ['Draft', 'Awaiting Approval', 'Approved'];
+// a date some days from today, as YYYY-MM-DD (local time)
+function plusDays(days: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toLocaleDateString('en-CA');
+}
+
+// who did it: a first name, or System for what the system did
+const who = (name: string | null) => (!name ? 'System' : name === 'System' ? 'System' : firstName(name));
 
 const chev = <svg className="chev" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d={P.chev} style={stroke(1.6)} /></svg>;
 
 export default function Suppliers({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const [tab, setTab] = useState<'sug' | 'po' | 'dir'>(new URLSearchParams(location.search).get('tab') === 'po' ? 'po' : 'sug'); // ?tab=po opens purchase orders
+  const [tab, setTab] = useState<'low' | 'po' | 'dir'>(new URLSearchParams(location.search).get('tab') === 'po' ? 'po' : 'low'); // ?tab=po opens purchase orders
   const [switched, setSwitched] = useState(false);           // the tab panel fades in after a switch
   const [view, setView] = useState<'main' | 'audit'>('main');
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
-  const [added, setAdded] = useState<string[]>([]);           // suggestions picked with "Add to order"
-  const [moreOpen, setMoreOpen] = useState<Record<string, boolean>>({});
+  const [poFilter, setPoFilter] = useState({ status: 'all', supplier: 'all' });
+  const [dirFilter, setDirFilter] = useState({ q: '', show: 'active' });
   const [busy, setBusy] = useState('');                       // which row button shows a spinner
-  const [spin, setSpin] = useState(false);
-  const modal = useModal<'draft' | 'sup' | 'delsup' | 'pdf' | 'recv'>();
+  const modal = useModal<ModalName>();
   const [targetId, setTargetId] = useState<string | null>(null); // the PO or supplier the open modal is about
   const { toast, el: toastEl } = useCardToast();
 
-  // load the signed-in user and the page data
+  // load the page data
   async function load() {
     const r = await send('GET', '');
     if (r.ok) setData(r.data);
   }
-  useEffect(() => {
-    load();
-  }, []);
+  useEffect(() => { load(); }, []);
 
   // entrance animation once the page has its data
-  const ready = !!(me && data);
+  const ready = !!data;
   useEffect(() => {
     if (!ready) return;
     document.documentElement.classList.add('anim');
@@ -91,47 +99,36 @@ export default function Suppliers({ me }: { me: User }) {
   const po = data.pos.find(p => p.id === targetId) ?? null;
   const sup = data.suppliers.find(s => s.id === targetId) ?? null;
   const toggleRow = (key: string) => setOpenRows(r => ({ ...r, [key]: !r[key] }));
+  const today = todayIso();
 
   // open a modal about a PO or supplier (or nothing)
-  function openModal(name: 'draft' | 'sup' | 'delsup' | 'pdf' | 'recv', id: string | null = null) {
+  function openModal(name: ModalName, id: string | null = null) {
     setTargetId(id);
     modal.open(name);
   }
 
   // switch tabs
-  function showTab(t: 'sug' | 'po' | 'dir') {
+  function showTab(t: 'low' | 'po' | 'dir') {
     setTab(t);
     setSwitched(true);
   }
 
-  // ---------- suggestions ----------
-
-  // "Recalculate": read stock and minimums again
-  async function recalc() {
-    setSpin(false);
-    requestAnimationFrame(() => setSpin(true));
-    await load();
-    setTimeout(() => toast('Forecast recalculated', 'Suggestions refreshed from current stock and minimum levels.'), 600);
-  }
-
-  // "Add to order": pick or unpick a suggestion for the draft purchase orders
-  function toggleAdd(s: Suggestion) {
-    setAdded(a => (a.includes(s.ingredientId) ? a.filter(id => id !== s.ingredientId) : [...a, s.ingredientId]));
-  }
-  const picked = data.suggestions.filter(s => added.includes(s.ingredientId));
-  const pickedTotal = picked.reduce((sum, s) => sum + s.suggested * s.cost, 0);
-
-  // ---------- purchase orders ----------
-
-  // Submit / Cancel straight from the row
-  async function rowAction(p: Po, action: 'submit' | 'cancel') {
-    setBusy(action + p.id);
-    const r = await send('POST', `/po/${p.id}/${action}`);
+  // submit a Draft (or send a Rejected one again) straight from the row
+  async function submit(p: Po) {
+    setBusy('submit' + p.id);
+    const r = await send('POST', `/po/${p.id}/submit`);
     await load();
     setBusy('');
-    if (!r.ok) return toast('Not saved', r.data.error || 'Something went wrong. Try again.', 'err');
-    if (action === 'submit') toast(`${p.code} submitted`, 'Waiting for the business owner to approve.');
-    else toast(`${p.code} cancelled`, 'Removed before sending · nothing was deducted or received.');
+    if (!r.ok) return toast('Not submitted', r.data.error || 'Something went wrong. Try again.', 'err');
+    toast(r.data.message, data!.isOwner ? 'It is now Awaiting Approval · open it to approve.' : 'Waiting for the business owner to approve.');
+  }
+
+  // archive or restore a supplier
+  async function setArchived(s: Supplier) {
+    const r = await send('POST', `/directory/${s.id}/${s.archived ? 'restore' : 'archive'}`);
+    if (!r.ok) return toast('Not changed', r.data.error || 'Something went wrong. Try again.', 'err');
+    await load();
+    toast(r.data.message, s.archived ? 'Its low ingredients go on a draft again.' : 'It can’t get new purchase orders until restored.');
   }
 
   // a modal finished: reload, close it, confirm with a toast
@@ -141,6 +138,15 @@ export default function Suppliers({ me }: { me: User }) {
     toast(title, body);
   }
 
+  // ---------- what the page shows ----------
+
+  const count = (s: PoStatus) => data.pos.filter(p => p.status === s).length;
+  const late = data.pos.filter(p => p.status === 'Approved' && p.expected && p.expected < today).length;
+  const pos = data.pos.filter(p => (poFilter.status === 'all' || p.status === poFilter.status) && (poFilter.supplier === 'all' || p.supplierId === poFilter.supplier));
+  const dq = dirFilter.q.trim().toLowerCase();
+  const suppliers = data.suppliers.filter(s => (dirFilter.show === 'archived' ? s.archived : !s.archived) && (!dq || s.name.toLowerCase().includes(dq)));
+  const activeSuppliers = data.suppliers.filter(s => !s.archived);
+
   return (
     <>
 
@@ -149,27 +155,26 @@ export default function Suppliers({ me }: { me: User }) {
         <div>
           <div className="crumb">{me.companyName} · <b>Suppliers</b></div>
           <h1>Suppliers &amp; restocking</h1>
-          <p className="sub">Forecast what to buy, then track every purchase order until it arrives.</p>
+          <p className="sub">Low ingredients go on a draft purchase order by themselves · track every order until it arrives.</p>
         </div>
         <div className="cta">
-          <button className={'btn btn-ghost' + (spin ? ' spin' : '')} id="recalc" onClick={recalc}>
-            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 11-1.6-3.9M13.5 2.5v2.6h-2.6" style={stroke(1.5)} /></svg>
-            Recalculate
-          </button>
-          <button className="btn btn-dark" onClick={() => openModal('sup')}>+ Add supplier</button>
+          <button className="btn btn-ghost" onClick={() => openModal('sup')}>+ Add supplier</button>
+          <button className="btn btn-dark" onClick={() => openModal('po')}>+ New purchase order</button>
         </div>
       </div>
 
       {/* tiles */}
       <div className="tiles">
-        <div className="tile glassP" style={{ '--d': '.04s' } as CSSProperties}><div className="l">Items to restock</div><div className="v num">{data.suggestions.length}</div><div className="s">at or below their minimum level</div></div>
-        <div className="tile glassP" style={{ '--d': '.1s' } as CSSProperties}><div className="l">Awaiting approval</div><div className="v num" style={{ color: 'var(--amber)' }}>{data.pos.filter(p => p.status === 'Awaiting Approval').length}</div><div className="s">submitted by staff for your decision</div></div>
+        <div className="tile glassP" style={{ '--d': '.04s' } as CSSProperties}><div className="l">Items to restock</div><div className="v num">{data.low.length}</div><div className="s">at or below their minimum level</div></div>
+        <div className="tile glassP" style={{ '--d': '.1s' } as CSSProperties}><div className="l">Drafts</div><div className="v num">{count('Draft')}</div><div className="s">ready to check and submit</div></div>
+        <div className="tile glassP" style={{ '--d': '.16s' } as CSSProperties}><div className="l">Awaiting approval</div><div className="v num" style={{ color: 'var(--amber)' }}>{count('Awaiting Approval')}</div><div className="s">{data.isOwner ? 'waiting for your decision' : 'waiting for the business owner'}</div></div>
+        <div className="tile glassP" style={{ '--d': '.22s' } as CSSProperties}><div className="l">Approved · arriving</div><div className="v num">{count('Approved')}</div><div className="s">{late ? `${late} past the expected date` : 'record the delivery when it comes'}</div></div>
       </div>
 
       {/* tabs */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 18 }} hidden={view !== 'main'}>
         <div className="tabsbar anim" role="tablist" aria-label="Suppliers sections" style={{ '--d': '.28s', marginTop: 0 } as CSSProperties}>
-          <button role="tab" aria-selected={tab === 'sug'} onClick={() => showTab('sug')}>Restock suggestions</button>
+          <button role="tab" aria-selected={tab === 'low'} onClick={() => showTab('low')}>Low stock</button>
           <button role="tab" aria-selected={tab === 'po'} onClick={() => showTab('po')}>Purchase orders</button>
           <button role="tab" aria-selected={tab === 'dir'} onClick={() => showTab('dir')}>Supplier directory</button>
         </div>
@@ -180,41 +185,38 @@ export default function Suppliers({ me }: { me: User }) {
 
       {view === 'main' && (
         <div className="panes">
-          {/* tab 1: restock suggestions */}
-          {tab === 'sug' && (
-            <div className={'panel tcard glassP' + (switched ? ' fadein' : '')} id="p-sug" role="tabpanel" style={{ '--d': '.34s' } as CSSProperties}>
-              <h2>Restock suggestions</h2>
-              <div className="hsub">From current stock and minimum levels. Tap a row to see how each quantity was worked out.</div>
+          {/* tab 1: low ingredients and the purchase order each one is on */}
+          {tab === 'low' && (
+            <div className={'panel tcard glassP' + (switched ? ' fadein' : '')} role="tabpanel" style={{ '--d': '.34s' } as CSSProperties}>
+              <h2>Low stock</h2>
+              <div className="hsub">Each low ingredient goes on a draft purchase order for its supplier, grouped into one draft per supplier. Tap a row to see how the quantity was worked out.</div>
               <div className="tblwrap">
-                <table aria-label="Restock suggestions">
-                  <thead><tr><th>Ingredient</th><th>Status</th><th>Available</th><th>Suggested qty</th><th>Est. cost</th><th>Supplier</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
+                <table aria-label="Low stock">
+                  <thead><tr><th>Ingredient</th><th>Status</th><th>In stock</th><th>Minimum</th><th>Supplier</th><th>Purchase order</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
                   <tbody>
-                    {!data.suggestions.length && <tr><td colSpan={7}><Empty t="Nothing to restock" s="Every ingredient is above its minimum level." /></td></tr>}
-                    {data.suggestions.flatMap(s => {
-                      const key = 's' + s.ingredientId, isOpen = !!openRows[key], isAdded = added.includes(s.ingredientId);
+                    {!data.low.length && <tr><td colSpan={7}><Empty t="Nothing to restock" s="Every ingredient is above its minimum level." /></td></tr>}
+                    {data.low.flatMap(s => {
+                      const key = 'l' + s.id, isOpen = !!openRows[key];
                       return [
                         <tr key={key} className={'prow' + (isOpen ? ' open' : '')} aria-expanded={isOpen} onClick={() => toggleRow(key)}>
                           <td>
                             <span className="supname" style={{ display: 'flex', alignItems: 'center' }}>{chev}{s.name}</span>
-                            <div className="supcode" style={{ marginLeft: 18 }}>{s.sku} · {s.category}</div>
+                            <div className="supcode" style={{ marginLeft: 18 }}>{s.id}</div>
                           </td>
-                          <td><span className={'badge ' + s.level}><i></i>{s.level === 'crit' ? 'Critical' : 'Low stock'}</span></td>
+                          <td><span className={'badge ' + s.level}><i></i>{s.stock <= 0 ? 'Out of stock' : s.level === 'crit' ? 'Critical' : 'Low stock'}</span></td>
                           <td className="num" style={s.stock <= 0 ? { color: 'var(--red)', fontWeight: 600 } : undefined}>{fmtQty(s.stock)} {s.unit}</td>
-                          <td className="num" style={{ fontWeight: 700 }}>{fmtQty(s.suggested)} {s.unit}</td>
-                          <td className="num">{rm(s.suggested * s.cost)}</td>
-                          <td style={{ fontSize: 12, color: 'var(--ink2)' }}>{s.supplier}</td>
-                          <td><div className="acts">
-                            <button type="button" className={'btn btn-dark' + (isAdded ? ' added' : '')} style={{ padding: '8px 14px', fontSize: 12 }}
-                              onClick={e => { e.stopPropagation(); toggleAdd(s); }}>{isAdded ? 'Added ✓' : 'Add to order'}</button>
+                          <td className="num">{fmtQty(s.min)} {s.unit}</td>
+                          <td style={{ fontSize: 13, color: 'var(--ink2)' }}>{s.supplier}</td>
+                          <td>{s.poCode ? <><span className="mono">{s.poCode}</span> <StatusBadge s={s.poStatus!} /></>
+                            : <span style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>{s.supplierArchived ? 'Supplier archived · restore it or change the supplier' : 'Not on an order yet'}</span>}</td>
+                          <td><div className="acts" onClick={e => e.stopPropagation()}>
+                            {s.poId && <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} onClick={() => openModal('pdf', s.poId)}>Open</button>}
                           </div></td>
                         </tr>,
                         <tr key={key + 'x'} className={'exprow' + (isOpen ? ' open' : '')}>
-                          <td colSpan={7}><div className="expbox"><div className="expin"><div className="exppad" style={{ fontSize: 12, color: 'var(--ink2)', lineHeight: 1.65 }}>
-                            Stock is {fmtQty(s.stock)} {s.unit}, at or below the minimum of {fmtQty(s.min)} {s.unit}.{' '}
-                            {s.min > 0
-                              ? `Ordering ${fmtQty(s.suggested)} ${s.unit} brings it back to ${fmtQty(s.stock + s.suggested)} ${s.unit}, about twice the minimum, so there is a buffer before the next delivery.`
-                              : `Ordering ${fmtQty(s.suggested)} ${s.unit} gets it back in stock.`}{' '}
-                            {`Priced at ${rm(s.cost)} per ${s.unit} from ${s.supplier}.`}
+                          <td colSpan={7}><div className="expbox"><div className="expin"><div className="exppad" style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.65 }}>
+                            Suggested quantity: <b>{fmtQty(suggestedQty(s.stock, s.min))} {s.unit}</b> · {suggestionWorking(s.stock, s.min, s.unit)}.
+                            {' '}Ordering that brings stock back to about twice the minimum, a buffer before the next delivery.
                           </div></div></div></td>
                         </tr>,
                       ];
@@ -225,55 +227,72 @@ export default function Suppliers({ me }: { me: User }) {
             </div>
           )}
 
-          {/* tab 2: purchase orders, grouped by status */}
+          {/* tab 2: purchase orders, filtered by status and supplier */}
           {tab === 'po' && (
             <div className={'panel tcard glassP' + (switched ? ' fadein' : '')} role="tabpanel">
               <h2>Purchase orders</h2>
-              <div className="hsub">Grouped by status · open a PDF to review and approve. Receiving a PO updates stock automatically.</div>
+              <div className="hsub">Edit and submit drafts · the business owner approves · record the goods when they arrive and stock goes up.</div>
+              <div className="fbar">
+                <select className="selp" aria-label="Filter by status" value={poFilter.status} onChange={e => setPoFilter({ ...poFilter, status: e.target.value })}>
+                  <option value="all">All statuses</option>
+                  {PO_STATUS.map(s => <option key={s} value={s}>{s} ({count(s)})</option>)}
+                </select>
+                <select className="selp" aria-label="Filter by supplier" value={poFilter.supplier} onChange={e => setPoFilter({ ...poFilter, supplier: e.target.value })}>
+                  <option value="all">All suppliers</option>
+                  {data.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </div>
               <div className="tblwrap">
                 <table aria-label="Purchase orders">
-                  <thead><tr><th>PO number</th><th>Supplier · items</th><th>Total</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+                  <thead><tr><th>PO number</th><th>Supplier · items</th><th>Date</th><th>Total</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
                   <tbody>
-                    {!data.pos.length && <tr><td colSpan={4}><Empty t="No purchase orders yet" s="Add items from Restock suggestions to create a draft." /></td></tr>}
-                    {GROUPS.flatMap(([status, heading, cls]) => {
-                      const list = data.pos.filter(p => p.status === status);
-                      if (!list.length) return [];
+                    {!data.pos.length && <tr><td colSpan={6}><Empty t="No purchase orders yet" s="Drafts appear here when an ingredient runs low · or start one with New purchase order." /></td></tr>}
+                    {!!data.pos.length && !pos.length && <tr><td colSpan={6}><Empty t="No purchase orders found" s="Try another status or supplier." /></td></tr>}
+                    {pos.flatMap(p => {
+                      const key = 'p' + p.id, isOpen = !!openRows[key];
+                      const isLate = p.status === 'Approved' && !!p.expected && p.expected < today;
                       return [
-                        <tr key={status} className="grphd"><td colSpan={4}>
-                          <span className={'stbadge ' + cls} style={{ marginRight: 8 }}><i></i>{heading}</span>
-                          <span className="gcnt num">{list.length} order{list.length === 1 ? '' : 's'}</span>
-                        </td></tr>,
-                        ...list.flatMap(p => {
-                          const key = 'p' + p.id, isOpen = !!openRows[key];
-                          return [
-                            <tr key={key} className={'prow' + (isOpen ? ' open' : '')} aria-expanded={isOpen} onClick={() => toggleRow(key)}>
-                              <td><span className="mono">{chev}{p.code}</span><div className="supcode" style={{ marginLeft: 18 }}>{fmtDate(p.createdAt)} · by {firstName(p.byName)}</div></td>
-                              <td><div style={{ fontSize: 13, fontWeight: 600 }}>{p.supplier}</div><div className="supcode">{poSummary(p)}</div></td>
-                              <td className="num" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{rm(poTotal(p))}</td>
-                              <td><div className="acts" onClick={e => e.stopPropagation()}>
-                                <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>PDF</button>
-                                {p.status === 'Draft' && (
-                                  <button className="btn btn-ghost" disabled={busy === 'submit' + p.id} onClick={() => rowAction(p, 'submit')}>
-                                    {busy === 'submit' + p.id ? <span className="spinner" aria-hidden="true" /> : 'Submit'}
-                                  </button>
-                                )}
-                                {p.status === 'Approved' && <button className="btn btn-ghost" onClick={() => openModal('recv', p.id)}>Mark received</button>}
-                                {OPEN.includes(p.status) && (
-                                  <button className="ibtn del" aria-label={'Cancel ' + p.code} disabled={busy === 'cancel' + p.id} onClick={() => rowAction(p, 'cancel')}><Icon d={P.trash} size={13} /></button>
-                                )}
-                              </div></td>
-                            </tr>,
-                            <tr key={key + 'x'} className={'exprow' + (isOpen ? ' open' : '')}>
-                              <td colSpan={4}><div className="expbox"><div className="expin"><div className="exppad">
-                                {p.lines.map(l => (
-                                  <div className="lineit" key={l.id}><span className="n">{l.name}</span><span className="q num">{fmtQty(l.qty)} {l.unit} · {rm(l.unitCost)}/{l.unit}</span><span className="p num">{rm(l.qty * l.unitCost)}</span></div>
-                                ))}
-                                <div className="lineit"><span className="n" style={{ fontWeight: 700 }}>Total</span><span className="q"></span><span className="p num" style={{ fontWeight: 700 }}>{rm(poTotal(p))}</span></div>
-                                {p.status === 'Rejected' && p.rejectReason && <div style={{ marginTop: 9, fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>Rejected: {p.rejectReason}</div>}
-                              </div></div></div></td>
-                            </tr>,
-                          ];
-                        }),
+                        <tr key={key} className={'prow' + (isOpen ? ' open' : '')} aria-expanded={isOpen} onClick={() => toggleRow(key)}>
+                          <td><span className="mono">{chev}{p.code}</span><div className="supcode" style={{ marginLeft: 18 }}>by {who(p.byName)}</div></td>
+                          <td><div style={{ fontSize: 13, fontWeight: 600 }}>{p.supplier}</div><div className="supcode">{poSummary(p)}</div></td>
+                          <td style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{fmtDate(p.createdAt)}
+                            {p.expected && !['Received', 'Cancelled'].includes(p.status) && <div className="supcode" style={isLate ? { color: 'var(--red)', fontWeight: 600 } : undefined}>expected {fmtDate(p.expected)}{isLate ? ' · late' : ''}</div>}</td>
+                          <td className="num" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{rm(p.total)}</td>
+                          <td><StatusBadge s={p.status} /></td>
+                          <td><div className="acts" onClick={e => e.stopPropagation()}>
+                            <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>{p.status === 'Awaiting Approval' && data.isOwner ? 'Review' : 'PDF'}</button>
+                            {(p.status === 'Draft' || p.status === 'Rejected') && <>
+                              <button className="ibtn" aria-label={'Edit ' + p.code} title="Edit" onClick={() => openModal('po', p.id)}><Icon d={P.pencil} size={13} /></button>
+                              <button className="btn btn-ghost" disabled={busy === 'submit' + p.id || !p.lines.length} onClick={() => submit(p)}>
+                                {busy === 'submit' + p.id ? <span className="spinner" aria-hidden="true" /> : p.status === 'Rejected' ? 'Send again' : 'Submit'}
+                              </button>
+                            </>}
+                            {p.status === 'Approved' && <button className="btn btn-dark" style={{ padding: '9px 14px', fontSize: 13 }} onClick={() => openModal('recv', p.id)}>Receive</button>}
+                            {p.status !== 'Received' && p.status !== 'Cancelled' && (
+                              <button className="ibtn del" aria-label={'Cancel ' + p.code} title="Cancel" onClick={() => openModal('cancel', p.id)}><Icon d={P.x} size={13} w={1.6} /></button>
+                            )}
+                          </div></td>
+                        </tr>,
+                        <tr key={key + 'x'} className={'exprow' + (isOpen ? ' open' : '')}>
+                          <td colSpan={6}><div className="expbox"><div className="expin"><div className="exppad">
+                            {p.lines.map(l => (
+                              <div key={l.ingredientId}>
+                                <div className="lineit">
+                                  <span className="n">{l.name}</span>
+                                  <span className="q num">{fmtQty(l.qty)} {l.unit} ordered{p.status === 'Received' ? ` · ${fmtQty(l.received)} received` : ''} · {rm(l.price)}/{l.unit}</span>
+                                  <span className="p num">{rm(l.qty * l.price)}</span>
+                                </div>
+                                {(p.status === 'Draft' || p.status === 'Rejected') && l.working && <div className="working">Suggested now · {l.working}</div>}
+                              </div>
+                            ))}
+                            <div className="lineit"><span className="n" style={{ fontWeight: 700 }}>Total</span><span className="q"></span><span className="p num" style={{ fontWeight: 700 }}>{rm(p.total)}</span></div>
+                            <div style={{ marginTop: 9, fontSize: 11, color: 'var(--ink3)', lineHeight: 1.6 }}>
+                              {[p.submittedBy && `Submitted by ${who(p.submittedBy)}`, p.decidedBy && p.decidedAt && `${p.status === 'Rejected' ? 'Rejected' : 'Approved'} by ${who(p.decidedBy)} · ${fmtDate(p.decidedAt)}`,
+                                `${p.terms} · lead time ${leadLabel(p.leadTime)}`].filter(Boolean).join(' · ')}
+                            </div>
+                            {(p.status === 'Rejected' || p.status === 'Cancelled') && p.reason && <div style={{ marginTop: 6, fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>{p.status}: {p.reason}</div>}
+                          </div></div></div></td>
+                        </tr>,
                       ];
                     })}
                   </tbody>
@@ -286,42 +305,54 @@ export default function Suppliers({ me }: { me: User }) {
           {tab === 'dir' && (
             <div className={'panel tcard glassP' + (switched ? ' fadein' : '')} role="tabpanel">
               <h2>Supplier directory</h2>
-              <div className="hsub">The ingredients each supplier is linked to feed the restock suggestions.</div>
+              <div className="hsub">Each ingredient names its supplier on its own form · the unit prices are what you last paid.</div>
+              <div className="fbar">
+                <div className="search-tbl">
+                  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
+                  <input type="text" placeholder="Search by name…" aria-label="Search suppliers by name" value={dirFilter.q} onChange={e => setDirFilter({ ...dirFilter, q: e.target.value })} />
+                </div>
+                <select className="selp" aria-label="Show" value={dirFilter.show} onChange={e => setDirFilter({ ...dirFilter, show: e.target.value })}>
+                  <option value="active">Active suppliers</option>
+                  <option value="archived">Archived suppliers</option>
+                </select>
+              </div>
               <div className="tblwrap">
                 <table aria-label="Supplier directory">
                   <thead><tr><th>Supplier</th><th>Contact</th><th>Ingredients supplied</th><th>Lead time</th><th>Payment terms</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
                   <tbody>
                     {!data.suppliers.length && (
                       <tr><td colSpan={6}>
-                        <Empty t="No suppliers yet" s="Add your first supplier">
+                        <Empty t="No suppliers yet" s="Add your first supplier · every ingredient needs one">
                           <button className="btn btn-dark" style={{ marginTop: 16 }} onClick={() => openModal('sup')}>+ Add supplier</button>
                         </Empty>
                       </td></tr>
                     )}
-                    {data.suppliers.map(s => {
-                      // show 2 chips and "+N more" until opened
-                      const all = moreOpen[s.id], ings = all ? s.ingredients : s.ingredients.slice(0, 2);
+                    {!!data.suppliers.length && !suppliers.length && <tr><td colSpan={6}><Empty t="No suppliers found" s={dirFilter.show === 'archived' ? 'No archived supplier has that name.' : 'Try a different name.'} /></td></tr>}
+                    {suppliers.map(s => {
+                      const key = 'd' + s.id, all = !!openRows[key], ings = all ? s.ingredients : s.ingredients.slice(0, 3);
                       return (
                         <tr key={s.id}>
-                          <td><div className="supname">{s.name}</div><div className="supcode">{s.code}</div></td>
+                          <td><div className="supname">{s.name}</div><div className="supcode">{s.id}{s.openPos ? ` · ${s.openPos} open PO${s.openPos === 1 ? '' : 's'}` : ''}</div></td>
                           <td style={{ fontSize: 13 }}>
-                            <div style={{ fontWeight: 600 }}>{s.contact || 'Not set'}</div>
-                            <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{s.phone}</div>
+                            <div style={{ fontWeight: 600 }}>{s.contact}</div>
+                            <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{showPhone(s.phone)}</div>
                             <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{s.email}</div>
                           </td>
                           <td><div className="ingchips">
-                            {ings.map(i => <span key={i.id}>{i.name}</span>)}
-                            {s.ingredients.length > 2 && (
-                              <button type="button" className="morechip" onClick={() => setMoreOpen(m => ({ ...m, [s.id]: !m[s.id] }))}>
-                                {all ? 'Show less' : `+${s.ingredients.length - 2} more`}
-                              </button>
+                            {ings.map(i => <span key={i.id} title={i.archived ? 'Archived ingredient' : undefined} style={i.archived ? { opacity: 0.6 } : undefined}>{i.name} · {rm(i.price)}/{i.unit}</span>)}
+                            {!s.ingredients.length && <span style={{ borderStyle: 'dashed', color: 'var(--ink3)' }}>None yet</span>}
+                            {s.ingredients.length > 3 && (
+                              <button type="button" className="morechip" onClick={() => toggleRow(key)}>{all ? 'Show less' : `+${s.ingredients.length - 3} more`}</button>
                             )}
                           </div></td>
                           <td className="num" style={{ whiteSpace: 'nowrap' }}>{leadLabel(s.leadTime)}</td>
                           <td><span className="netbadge">{s.terms}</span></td>
                           <td><div className="acts">
-                            <button className="ibtn" aria-label={'Edit ' + s.name} onClick={() => openModal('sup', s.id)}><Icon d={P.pencil} size={13} /></button>
-                            <button className="ibtn del" aria-label={'Delete ' + s.name} onClick={() => openModal('delsup', s.id)}><Icon d={P.trash} size={13} /></button>
+                            {!s.archived && <button className="ibtn" aria-label={'Edit ' + s.name} title="Edit" onClick={() => openModal('sup', s.id)}><Icon d={P.pencil} size={13} /></button>}
+                            <button className="ibtn" aria-label={(s.archived ? 'Restore ' : 'Archive ') + s.name} title={s.archived ? 'Restore' : 'Archive'} onClick={() => (s.archived ? setArchived(s) : openModal('archsup', s.id))}>
+                              <Icon d={s.archived ? P.back : P.archive} size={13} />
+                            </button>
+                            {!s.allPos && !s.ingredients.length && <button className="ibtn del" aria-label={'Delete ' + s.name} title="Delete" onClick={() => openModal('delsup', s.id)}><Icon d={P.trash} size={13} /></button>}
                           </div></td>
                         </tr>
                       );
@@ -337,68 +368,54 @@ export default function Suppliers({ me }: { me: User }) {
       {/* audit trail (full view) */}
       {view === 'audit' && (
         <AuditTimeline base="/api/suppliers" backLabel="Back to suppliers" style={{ margin: '16px 0 20px' }}
-          subtitle="Every PO drafted, approved, rejected, received or cancelled · newest first." back={() => setView('main')} />
+          subtitle="Every supplier change and every PO drafted, submitted, approved, rejected, received or cancelled · newest first." back={() => setView('main')} />
       )}
-
-      {/* sticky summary bar for the picked suggestions */}
-      <div className={'sumbar' + (view === 'main' && tab === 'sug' && picked.length ? ' on' : '')}>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="st num">{picked.length} item{picked.length === 1 ? '' : 's'} · {rm(pickedTotal)}</div>
-          <div className="ss">Grouped by supplier into draft purchase orders</div>
-        </div>
-        <button className="btn btn-dark" onClick={() => openModal('draft')}>Create draft purchase orders</button>
-      </div>
 
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
-        {modal.name === 'draft' && (
-          <DraftModal picked={picked} close={modal.close} created={async n => {
-            setAdded([]);
-            await done(`${n} draft PO${n === 1 ? '' : 's'} created`, 'Find them under Purchase orders · submit each one for approval.');
-          }} />
+        {modal.name === 'po' && (
+          <PoModal editing={po} suppliers={activeSuppliers} ingredients={data.ingredients} close={modal.close}
+            saved={(title, body) => { showTab('po'); done(title, body); }} addSupplier={() => openModal('sup')} />
         )}
         {modal.name === 'sup' && (
-          <SupplierModal editing={sup} data={data} close={modal.close} saved={async edited => {
+          <SupplierModal editing={sup} suppliers={data.suppliers} close={modal.close} saved={async message => {
             await load();
             modal.close();
             showTab('dir');
-            toast(edited ? 'Supplier updated' : 'Supplier added', 'The ingredients linked to a supplier feed the restock suggestions.');
+            toast(message, 'Pick this supplier on an ingredient’s form to link it.');
           }} />
         )}
-        {/* a supplier that still has ingredients can't be removed: every ingredient needs a supplier */}
-        {modal.name === 'delsup' && sup && sup.ingredients.length > 0 && (
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mDelSupT" style={{ width: 'min(400px,100%)' }}>
-            <div className="mh"><h2 id="mDelSupT">Move the ingredients of <span>{sup.name}</span> first</h2><CloseButton close={modal.close} /></div>
-            <div className="mb">
-              <p className="micro" style={{ margin: '2px 0 0', fontSize: 13, lineHeight: 1.6, color: 'var(--ink2)' }}>
-                {sup.ingredients.length} {sup.ingredients.length === 1 ? 'ingredient is' : 'ingredients are'} still linked to this supplier
-                {' · '}<b>{sup.ingredients.slice(0, 4).map(i => i.name).join(', ')}{sup.ingredients.length > 4 ? ` and ${sup.ingredients.length - 4} more` : ''}</b>.
-                Every ingredient needs a supplier, so link {sup.ingredients.length === 1 ? 'it' : 'them'} to another supplier first: edit that supplier and add {sup.ingredients.length === 1 ? 'it' : 'them'} under Ingredients supplied. Then this supplier can be removed.
-              </p>
-              <div className="mfoot">
-                <button className="btn btn-dark" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Close</button>
-              </div>
-            </div>
-          </div>
-        )}
-        {modal.name === 'delsup' && sup && !sup.ingredients.length && (
+        {modal.name === 'delsup' && sup && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mDelSupT" style={{ width: 'min(400px,100%)' }}>
             <div className="mh"><h2 id="mDelSupT">Remove <span>{sup.name}</span>?</h2><CloseButton close={modal.close} /></div>
             <div className="mb">
-              <p className="micro" style={{ margin: '2px 0 0', fontSize: 13, lineHeight: 1.6, color: 'var(--ink2)' }}>No ingredients are linked to this supplier. Their past purchase orders stay in the history.</p>
+              <p className="micro" style={{ margin: '2px 0 0', fontSize: 13, lineHeight: 1.6, color: 'var(--ink2)' }}>This supplier was never used · no ingredient and no purchase order. The removal stays in the audit trail.</p>
               <div className="mfoot">
                 <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
                 <button className="btn btn-red-solid" style={{ background: 'var(--red)', color: '#fff', padding: '11px 20px', fontSize: 13 }} onClick={async () => {
                   const r = await send('DELETE', `/directory/${sup.id}`);
                   if (!r.ok) { modal.close(); await load(); return toast('Not removed', r.data.error || 'Something went wrong. Try again.', 'err'); }
-                  done(`${sup.name} removed`, 'Their past purchase orders stay in the history.');
+                  done(r.data.message, 'It is no longer in the directory.');
                 }}>Remove supplier</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {modal.name === 'archsup' && sup && (
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchSupT" style={{ width: 'min(400px,100%)' }}>
+            <div className="mh"><h2 id="mArchSupT">Archive <span>{sup.name}</span>?</h2><CloseButton close={modal.close} /></div>
+            <div className="mb">
+              <p className="micro" style={{ margin: '2px 0 0', fontSize: 13, lineHeight: 1.6, color: 'var(--ink2)' }}>It can’t get new purchase orders while archived. Its past orders stay · restore it any time from Archived suppliers.</p>
+              <div className="mfoot">
+                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
+                <button className="btn btn-dark" style={{ padding: '11px 20px', fontSize: 13 }} onClick={() => { modal.close(); setArchived(sup); }}>Archive supplier</button>
               </div>
             </div>
           </div>
         )}
         {modal.name === 'pdf' && po && <PdfModal po={po} data={data} close={modal.close} toast={toast} done={done} />}
         {modal.name === 'recv' && po && <ReceiveModal po={po} close={modal.close} done={done} />}
+        {modal.name === 'cancel' && po && <CancelModal po={po} close={modal.close} done={done} />}
       </div>
 
       {toastEl}
@@ -406,54 +423,137 @@ export default function Suppliers({ me }: { me: User }) {
   );
 }
 
-// ---------- create draft purchase orders ----------
+// ---------- create or edit a purchase order (Draft / Rejected) ----------
 
-function DraftModal({ picked, close, created }: { picked: Suggestion[]; close: () => void; created: (n: number) => void }) {
-  const [state, setState] = useState<'' | 'saving' | 'saved'>('');
-  const [made, setMade] = useState(0);
-  const [error, setError] = useState('');
+type Row = { ingredientId: string; qty: string; price: string };
 
-  // the picked items grouped by supplier
-  const suppliers = [...new Set(picked.map(s => s.supplier))];
-  const total = picked.reduce((sum, s) => sum + s.suggested * s.cost, 0);
+function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }: {
+  editing: Po | null; suppliers: Supplier[]; ingredients: Ing[]; close: () => void;
+  saved: (title: string, body: string) => void; addSupplier: () => void;
+}) {
+  const p = editing;
+  const [supplierId, setSupplierId] = useState(p?.supplierId ?? '');
+  const [expected, setExpected] = useState(p?.expected ?? '');
+  const [rows, setRows] = useState<Row[]>(p ? p.lines.map(l => ({ ingredientId: l.ingredientId, qty: String(l.qty), price: Number(l.price).toFixed(2) })) : []);
+  const [errors, setErrors] = useState<Form>({});
+  const [busy, setBusy] = useState(false);
 
-  // create one draft PO per supplier
-  async function confirm() {
-    setState('saving');
-    const r = await send('POST', '/drafts', { ingredientIds: picked.map(s => s.ingredientId) });
-    if (!r.ok) { setState(''); return setError(r.data.error || 'Something went wrong. Try again.'); }
-    setMade(r.data.codes.length);
-    setState('saved');
-    setTimeout(() => created(r.data.codes.length), 1100);
+  // the supplier's active ingredients (the only ones a PO of theirs can list)
+  const mine = ingredients.filter(i => i.supplierId === supplierId);
+  const ingOf = (id: string) => ingredients.find(i => i.id === id);
+
+  // a new PO: pick the supplier, then its low ingredients come in with the suggested quantity and the last price
+  function pickSupplier(id: string) {
+    setSupplierId(id);
+    const s = suppliers.find(x => x.id === id);
+    setExpected(s ? plusDays(s.leadTime) : '');
+    const low = ingredients.filter(i => i.supplierId === id && i.stock <= i.min);
+    setRows(low.map(i => ({ ingredientId: i.id, qty: String(suggestedQty(i.stock, i.min)), price: Number(i.price).toFixed(2) })));
+    setErrors({});
   }
 
+  function setRow(k: number, change: Partial<Row>) {
+    setRows(rs => rs.map((r, i) => (i === k ? { ...r, ...change } : r)));
+    setErrors(({ ['line' + k]: _, poLines: __, ...rest }) => rest);
+  }
+  function pickIngredient(k: number, id: string) {
+    const g = ingOf(id);
+    setRow(k, { ingredientId: id, price: g ? Number(g.price).toFixed(2) : '', qty: g && g.stock <= g.min ? String(suggestedQty(g.stock, g.min)) : '' });
+  }
+
+  // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date
+  function check() {
+    const e: Form = {};
+    if (!supplierId) e.poSupplier = 'Choose a supplier';
+    const { rows: lineErrors, all } = checkPoLines(rows, mine.map(i => i.id));
+    lineErrors.forEach((x, k) => { if (x) e['line' + k] = x; });
+    if (all) e.poLines = all;
+    const poDate = p ? p.createdAt.slice(0, 10) : todayIso();
+    if (!expected) e.poExpected = 'Choose the expected delivery date';
+    else if (expected < poDate) e.poExpected = 'Delivery can’t be before the PO date';
+    return e;
+  }
+
+  async function save() {
+    const local = check();
+    setErrors(local);
+    if (hasErrors(local)) return;
+    setBusy(true);
+    const body = { supplierId, expected, lines: rows };
+    const r = p ? await send('PUT', `/po/${p.id}`, body) : await send('POST', '/po', body);
+    setBusy(false);
+    if (!r.ok) return setErrors(r.data.errors ?? { poLines: r.data.error || 'Something went wrong. Try again.' });
+    saved(r.data.message, p ? 'Submit it when it is ready.' : 'It is a Draft · submit it for approval when it is ready.');
+  }
+
+  const total = poTotal(rows.filter(r => r.ingredientId));
+  const lineErrorList = rows.map((_, k) => errors['line' + k]).filter(Boolean);
+
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mDraftT">
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mPoT" style={{ width: 'min(640px,100%)' }}>
       <div className="mh">
-        <div><h2 id="mDraftT">Draft purchase orders</h2>
-          <div className="ms">{picked.length} item{picked.length === 1 ? '' : 's'} · {suppliers.length} supplier{suppliers.length === 1 ? '' : 's'} · {rm(total)}</div></div>
+        <div><h2 id="mPoT">{p ? `Edit ${p.code}` : 'New purchase order'}</h2>
+          <div className="ms">{p ? `${p.supplier} · ${p.status}${p.status === 'Rejected' && p.reason ? ` · ${p.reason}` : ''}` : 'Saved as a Draft · submit it for approval afterwards.'}</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
-        {suppliers.map(name => {
-          const items = picked.filter(s => s.supplier === name);
-          return (
-            <div className="sup" key={name}>
-              <div className="sh">{name}<span className="tot num">{rm(items.reduce((sum, s) => sum + s.suggested * s.cost, 0))}</span></div>
-              <div className="items">
-                {items.map(s => <div className="lineit" key={s.ingredientId}><span className="n">{s.name}</span><span className="q num">{fmtQty(s.suggested)} {s.unit}</span><span className="p num">{rm(s.suggested * s.cost)}</span></div>)}
+        <div className="frow">
+          <Field id="poSupplier" label="Supplier" error={errors.poSupplier}>
+            {p ? <input className="fld" id="poSupplier" value={p.supplier} disabled /> : suppliers.length ? (
+              <select className="fld" id="poSupplier" value={supplierId} onChange={e => pickSupplier(e.target.value)}>
+                <option value="" disabled hidden>Select a supplier</option>
+                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            ) : <>
+              <select className="fld" id="poSupplier" disabled><option>No suppliers yet</option></select>
+              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); addSupplier(); }}>Add a supplier first</a></p>
+            </>}
+          </Field>
+          <Field id="poExpected" label="Expected delivery" error={errors.poExpected}>
+            <input className="fld" id="poExpected" type="date" min={p ? p.createdAt.slice(0, 10) : todayIso()} value={expected}
+              onChange={e => { setExpected(e.target.value); setErrors(({ poExpected: _, ...rest }) => rest); }} />
+          </Field>
+        </div>
+
+        <div className={'f' + (errors.poLines || lineErrorList.length ? ' invalid' : '')} style={{ marginTop: 4 }}>
+          <label>Items</label>
+          {supplierId && !mine.length && <p className="micro">This supplier has no active ingredients yet · pick it on an ingredient’s form first.</p>}
+          {rows.map((r, k) => {
+            const g = ingOf(r.ingredientId);
+            const taken = rows.filter((_, i) => i !== k).map(x => x.ingredientId);
+            return (
+              <div key={k}>
+                <div className="poline">
+                  <select className="fld" aria-label="Ingredient" value={r.ingredientId} onChange={e => pickIngredient(k, e.target.value)}
+                    style={errors['line' + k] ? { borderColor: 'var(--red)' } : undefined}>
+                    <option value="" disabled hidden>Select an ingredient</option>
+                    {mine.filter(i => i.id === r.ingredientId || !taken.includes(i.id)).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+                    {r.ingredientId && !g && <option value={r.ingredientId}>No longer active</option>}
+                  </select>
+                  <input className="fld num" type="number" min="0" step="0.001" placeholder={`Qty${g ? ` (${g.unit})` : ''}`} aria-label="Quantity ordered" value={r.qty} onChange={e => setRow(k, { qty: e.target.value })} />
+                  <input className="fld num" type="number" min="0" step="0.01" placeholder="RM / unit" aria-label="Unit price (RM)" value={r.price} onChange={e => setRow(k, { price: e.target.value })} />
+                  <span className="amt num">{rm(Number(r.qty) * Number(r.price) || 0)}</span>
+                  <button type="button" className="ibtn del" aria-label="Remove line" onClick={() => { setRows(rs => rs.filter((_, i) => i !== k)); setErrors({}); }}><Icon d={P.x} size={12} w={1.6} /></button>
+                </div>
+                {g && g.stock <= g.min && <div className="working">{g.name} is low · suggested {fmtQty(suggestedQty(g.stock, g.min))} {g.unit} · {suggestionWorking(g.stock, g.min, g.unit)}</div>}
+                {errors['line' + k] && <p className="ferr" style={{ display: 'block', margin: '-4px 0 8px' }}>{errors['line' + k]}</p>}
               </div>
-            </div>
-          );
-        })}
-        <p className="micro">Drafts appear under Purchase orders, ready to submit for approval.</p>
-        {error && <p className="micro" style={{ color: 'var(--red)', fontWeight: 600 }}>{error}</p>}
+            );
+          })}
+          {!!supplierId && mine.length > rows.length && (
+            <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} onClick={() => setRows([...rows, { ingredientId: '', qty: '', price: '' }])}>+ Add item</button>
+          )}
+          <p className="ferr" style={errors.poLines ? { display: 'block' } : undefined}>{errors.poLines}</p>
+        </div>
+
+        <div className="lineit" style={{ borderTop: '1px solid var(--stroke)', marginTop: 6 }}>
+          <span className="n" style={{ fontWeight: 700 }}>Total</span><span className="q"></span><span className="p num" style={{ fontWeight: 700 }}>{rm(total)}</span>
+        </div>
+        <p className="micro">The total is each quantity × its unit price.</p>
         <div className="mfoot">
           <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
-          <button type="button" className={'btn btn-dark' + (state === 'saved' ? ' ok' : '')} disabled={!!state} onClick={confirm}>
-            {state === 'saving' ? <><span className="spinner" aria-hidden="true" />Creating…</>
-              : state === 'saved' ? <><Icon d={P.tick} size={14} w={2} />{made} draft{made === 1 ? '' : 's'} created</>
-              : 'Create drafts'}
+          <button type="button" className="btn btn-dark" disabled={busy} onClick={save}>
+            {busy ? <><span className="spinner" aria-hidden="true" />Saving…</> : p ? 'Save changes' : 'Save draft'}
           </button>
         </div>
       </div>
@@ -471,6 +571,7 @@ function PdfModal({ po, data, close, toast, done }:
   const [busy, setBusy] = useState(false);
   const deciding = po.status === 'Awaiting Approval' && data.isOwner;
   const signed = po.status === 'Approved' || po.status === 'Received';
+  const received = po.status === 'Received';
   const c = data.company;
 
   // approve: the PO is confirmed with the supplier
@@ -479,25 +580,25 @@ function PdfModal({ po, data, close, toast, done }:
     const r = await send('POST', `/po/${po.id}/approve`);
     setBusy(false);
     if (!r.ok) return toast('Not approved', r.data.error || 'Something went wrong. Try again.', 'err');
-    done(`${po.code} approved`, `Confirmed with ${po.supplier} · mark it received when the delivery arrives.`);
+    done(r.data.message, `Confirmed with ${po.supplier} · record the goods when the delivery arrives.`);
   }
 
   // reject: first click shows the reason box, second click sends it
   async function reject() {
     if (!rejecting) { setRejecting(true); setTimeout(() => document.getElementById('apReason')?.focus(), 0); return; }
-    const e = reasonError(reason);
-    if (e) { setErr(e === 'A reason is required' ? 'A reason is required to reject' : e); return document.getElementById('apReason')?.focus(); }
+    const e = poReasonError('Rejected', reason);
+    if (e) { setErr(e); return document.getElementById('apReason')?.focus(); }
     setBusy(true);
     const r = await send('POST', `/po/${po.id}/reject`, { reason });
     setBusy(false);
     if (!r.ok) return setErr(r.data.errors?.apReason || r.data.error || 'Something went wrong. Try again.');
-    done(`${po.code} rejected`, `Returned to ${firstName(po.byName)} with your reason. Nothing was ordered.`);
+    done(r.data.message, 'Returned with your reason · it can be edited and sent again.');
   }
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mApproveT" style={{ width: 'min(640px,100%)' }}>
       <div className="mh">
-        <div><h2 id="mApproveT">Purchase order</h2><div className="ms">{po.code} · drafted by {firstName(po.byName)} · as sent to the supplier</div></div>
+        <div><h2 id="mApproveT">Purchase order</h2><div className="ms">{po.code} · drafted by {who(po.byName)} · {po.status}</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
@@ -506,39 +607,42 @@ function PdfModal({ po, data, close, toast, done }:
           <span className="num">{po.code}.pdf</span><span style={{ marginLeft: 'auto' }}>1 page · A4</span>
         </div>
         <div className="paper">
-          {signed && <div className="stamp ok">Approved</div>}
-          {po.status === 'Rejected' && <div className="stamp bad">Rejected</div>}
+          {signed && <div className="stamp ok">{received ? 'Received' : 'Approved'}</div>}
+          {(po.status === 'Rejected' || po.status === 'Cancelled') && <div className="stamp bad">{po.status}</div>}
           {po.status === 'Awaiting Approval' && <div className="stamp wait">For approval</div>}
+          {po.status === 'Draft' && <div className="stamp wait">Draft</div>}
           <div className="lh">
             <div><div className="shop">{c.name}</div><div className="addr">{c.address} · {showPhone(c.phone)}<br />{c.email}</div></div>
             <div className="pot"><div className="t">Purchase order</div><div className="n">{po.code}</div><div className="d">{fmtDate(po.createdAt)}</div></div>
           </div>
           <div className="meta">
-            <div className="b"><div className="bl">Supplier</div><div className="bv">{po.supplier}<br />Attn: {po.contact ? `${po.contact} · ${po.phone}` : po.phone}</div></div>
-            <div className="b"><div className="bl">Terms</div><div className="bv">Lead time {leadLabel(po.leadTime)}<br />Payment {po.terms}</div></div>
+            <div className="b"><div className="bl">Supplier</div><div className="bv">{po.supplier}<br />Attn: {po.contact ? `${po.contact} · ${showPhone(po.phone)}` : showPhone(po.phone)}</div></div>
+            <div className="b"><div className="bl">Terms</div><div className="bv">Lead time {leadLabel(po.leadTime)} · payment {po.terms}<br />{po.expected ? `Expected ${fmtDate(po.expected)}` : ''}</div></div>
           </div>
           <table className="ptab">
-            <thead><tr><th>#</th><th>Item</th><th className="r">Qty</th><th className="r">Unit price (RM)</th><th className="r">Amount</th></tr></thead>
+            <thead><tr><th>#</th><th>Item</th><th className="r">Qty</th>{received && <th className="r">Received</th>}<th className="r">Unit price (RM)</th><th className="r">Amount</th></tr></thead>
             <tbody>
               {po.lines.map((l, i) => (
-                <tr key={l.id}><td className="num">{i + 1}</td><td>{l.name}</td><td className="r num">{fmtQty(l.qty)} {l.unit}</td><td className="r num">{l.unitCost.toFixed(2)}</td><td className="r num">{rm(l.qty * l.unitCost)}</td></tr>
+                <tr key={l.ingredientId}><td className="num">{i + 1}</td><td>{l.name}</td><td className="r num">{fmtQty(l.qty)} {l.unit}</td>
+                  {received && <td className="r num">{fmtQty(l.received)} {l.unit}</td>}
+                  <td className="r num">{Number(l.price).toFixed(2)}</td><td className="r num">{rm(l.qty * l.price)}</td></tr>
               ))}
             </tbody>
           </table>
           <div className="tots"><div className="box">
-            <div className="tr2"><span>Subtotal</span><span className="num">{rm(poTotal(po))}</span></div>
-            <div className="tr2"><span>Delivery</span><span className="num">RM 0.00</span></div>
-            <div className="tr2 g"><span>Total</span><span className="num">{rm(poTotal(po))}</span></div>
+            <div className="tr2"><span>Subtotal</span><span className="num">{rm(po.total)}</span></div>
+            <div className="tr2 g"><span>Total</span><span className="num">{rm(po.total)}</span></div>
           </div></div>
+          {po.reason && (po.status === 'Rejected' || po.status === 'Cancelled') && <p className="micro" style={{ color: 'var(--red)', fontWeight: 600 }}>{po.status}: {po.reason}</p>}
           <div className="foot2">
-            <div className="by">Drafted by {firstName(po.byName)} · {fmtDate(po.createdAt)}<br />Yeo Inventory · generated document</div>
-            <div className="sig"><div className="ln">{signed && po.approvedBy ? firstName(po.approvedBy) : ''}</div>Approved by business owner</div>
+            <div className="by">Drafted by {who(po.byName)} · {fmtDate(po.createdAt)}<br />Yeo Inventory · generated document</div>
+            <div className="sig"><div className="ln">{signed && po.decidedBy ? firstName(po.decidedBy) : ''}</div>Approved by business owner</div>
           </div>
         </div>
         {deciding && rejecting && (
           <div className={'f' + (err ? ' invalid' : '')} style={{ marginTop: 14 }}>
             <label htmlFor="apReason">Rejection reason</label>
-            <input className="fld" id="apReason" type="text" placeholder="e.g. over budget this week, wrong supplier" value={reason}
+            <input className="fld" id="apReason" type="text" maxLength={255} placeholder="e.g. over budget this week, wrong quantity" value={reason}
               onChange={e => { setReason(e.target.value); if (e.target.value.trim()) setErr(''); }} />
             <p className="ferr">{err}</p>
           </div>
@@ -557,45 +661,107 @@ function PdfModal({ po, data, close, toast, done }:
   );
 }
 
-// ---------- mark received: each line becomes a new batch with its expiry date ----------
+// ---------- record the goods received: per line the quantity that arrived and its expiry date ----------
 
 function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (title: string, body: string) => void }) {
-  const [dates, setDates] = useState<Record<string, string>>({});
+  const [got, setGot] = useState<Record<string, { qty: string; expiry: string }>>(
+    Object.fromEntries(po.lines.map(l => [l.ingredientId, { qty: String(l.qty), expiry: '' }])));
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
 
-  // check every expiry date, then receive into stock
+  function set(id: string, change: Partial<{ qty: string; expiry: string }>) {
+    setGot(g => ({ ...g, [id]: { ...g[id], ...change } }));
+    setErrors(({ ['qty' + id]: _, ['exp' + id]: __, rcvAll: ___, ...rest }) => rest);
+  }
+
+  // check every line (0 up to what was ordered; an expiry date, when given, after today), then receive into stock
   async function confirm() {
     const local: Form = {};
-    for (const l of po.lines) { const e = expiryError(dates[l.id] ?? ''); if (e) local['exp' + l.id] = e; }
-    if (hasErrors(local)) return setErrors(local);
+    for (const l of po.lines) {
+      const { qty, expiry } = got[l.ingredientId];
+      const v = Number(qty);
+      if (qty.trim() === '' || isNaN(v)) local['qty' + l.ingredientId] = 'Enter the quantity received (0 if none came)';
+      else if (v < 0) local['qty' + l.ingredientId] = 'Quantity can’t be negative';
+      else if (v > l.qty + 1e-9) local['qty' + l.ingredientId] = `Can’t be more than the ${fmtQty(l.qty)} ${l.unit} ordered`;
+      const e = v > 0 ? expiryError(expiry) : '';
+      if (e) local['exp' + l.ingredientId] = e;
+    }
+    if (!hasErrors(local) && po.lines.every(l => !(Number(got[l.ingredientId].qty) > 0))) local.rcvAll = 'Enter the quantity received for at least one line';
+    setErrors(local);
+    if (hasErrors(local)) return;
     setBusy(true);
-    const r = await send('POST', `/po/${po.id}/receive`, { expiries: dates });
+    const r = await send('POST', `/po/${po.id}/receive`, { lines: got });
     setBusy(false);
-    if (!r.ok) return setErrors(r.data.errors ?? { ['exp' + po.lines[0].id]: r.data.error || 'Something went wrong. Try again.' });
-    const first = po.lines[0], more = po.lines.length - 1;
-    done('Stock updated', `${fmtQty(first.qty)} ${first.unit} ${first.name.toLowerCase()} added${more ? ` (+${more} more item${more > 1 ? 's' : ''})` : ''} · recorded in stock movement log.`);
+    if (!r.ok) return setErrors(r.data.errors ?? { rcvAll: r.data.error || 'Something went wrong. Try again.' });
+    const lines: { name: string; unit: string; qty: number }[] = r.data.lines ?? [];
+    const first = lines[0], more = lines.length - 1;
+    done(r.data.message, first
+      ? `${fmtQty(first.qty)} ${first.unit} ${first.name.toLowerCase()} added${more ? ` (+${more} more item${more > 1 ? 's' : ''})` : ''} · ${po.code} is Received.`
+      : `${po.code} is Received.`);
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mRecvT">
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mRecvT" style={{ width: 'min(600px,100%)' }}>
       <div className="mh">
-        <div><h2 id="mRecvT">Mark received</h2><div className="ms">{po.code} · {po.supplier}</div></div>
+        <div><h2 id="mRecvT">Record goods received</h2><div className="ms">{po.code} · {po.supplier} · one delivery</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
-        <p className="micro" style={{ margin: '0 0 14px' }}>Each line goes into stock as a new batch. Enter the expiry date on the delivery.</p>
+        <p className="micro" style={{ margin: '0 0 14px' }}>Each line that arrived goes into stock as a new batch, and its unit price becomes the ingredient’s price. Leave the expiry date empty when it doesn’t expire.</p>
         {po.lines.map(l => (
-          <Field key={l.id} id={'exp' + l.id} label={`${l.name} · ${fmtQty(l.qty)} ${l.unit}`} error={errors['exp' + l.id]}>
-            <input className="fld" id={'exp' + l.id} type="date" min={todayIso()} value={dates[l.id] ?? ''}
-              onChange={e => { setDates(d => ({ ...d, [l.id]: e.target.value })); setErrors(({ ['exp' + l.id]: _, ...rest }) => rest); }} />
-          </Field>
+          <div key={l.ingredientId} className="frow" style={{ alignItems: 'flex-start' }}>
+            <Field id={'qty' + l.ingredientId} label={`${l.name} · ${fmtQty(l.qty)} ${l.unit} ordered`} error={errors['qty' + l.ingredientId]}>
+              <input className="fld num" id={'qty' + l.ingredientId} type="number" min="0" step="0.001" value={got[l.ingredientId].qty}
+                onChange={e => set(l.ingredientId, { qty: e.target.value })} />
+            </Field>
+            <Field id={'exp' + l.ingredientId} label="Expiry date (optional)" error={errors['exp' + l.ingredientId]}>
+              <input className="fld" id={'exp' + l.ingredientId} type="date" min={todayIso()} value={got[l.ingredientId].expiry}
+                onChange={e => set(l.ingredientId, { expiry: e.target.value })} />
+            </Field>
+          </div>
         ))}
+        {errors.rcvAll && <p className="ferr" style={{ display: 'block' }}>{errors.rcvAll}</p>}
         <div className="mfoot">
           <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
           <button type="button" className="btn btn-dark" disabled={busy} onClick={confirm}>
-            {busy ? <><span className="spinner" aria-hidden="true" />Receiving…</> : 'Mark received'}
+            {busy ? <><span className="spinner" aria-hidden="true" />Receiving…</> : 'Receive into stock'}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- cancel a purchase order with a reason ----------
+
+function CancelModal({ po, close, done }: { po: Po; close: () => void; done: (title: string, body: string) => void }) {
+  const [reason, setReason] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function confirm() {
+    const e = poReasonError('Cancelled', reason);
+    setErr(e);
+    if (e) return document.getElementById('cancelReason')?.focus();
+    setBusy(true);
+    const r = await send('POST', `/po/${po.id}/cancel`, { reason });
+    setBusy(false);
+    if (!r.ok) return setErr(r.data.errors?.cancelReason || r.data.error || 'Something went wrong. Try again.');
+    done(r.data.message, 'Nothing was received · the reason stays on the purchase order.');
+  }
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mCancelT" style={{ width: 'min(420px,100%)' }}>
+      <div className="mh"><h2 id="mCancelT">Cancel {po.code}?</h2><CloseButton close={close} /></div>
+      <div className="mb">
+        <p className="micro" style={{ margin: '2px 0 10px', fontSize: 13, lineHeight: 1.6, color: 'var(--ink2)' }}>
+          {po.supplier} · {rm(po.total)} · {po.status}. A cancelled purchase order can’t be reopened.</p>
+        <div className={'f' + (err ? ' invalid' : '')}><label htmlFor="cancelReason">Reason</label>
+          <input className="fld" id="cancelReason" type="text" maxLength={255} placeholder="e.g. supplier out of stock, ordered elsewhere" value={reason}
+            onChange={e => { setReason(e.target.value); if (e.target.value.trim()) setErr(''); }} />
+          <p className="ferr">{err}</p>
+        </div>
+        <div className="mfoot">
+          <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={close}>Keep it</button>
+          <button className="btn btn-red-solid" style={{ background: 'var(--red)', color: '#fff', padding: '11px 20px', fontSize: 13 }} disabled={busy} onClick={confirm}>Cancel purchase order</button>
         </div>
       </div>
     </div>
@@ -604,64 +770,52 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
 
 // ---------- add / edit supplier ----------
 
-function SupplierModal({ editing, data, close, saved }: { editing: Supplier | null; data: Data; close: () => void; saved: (edited: boolean) => void }) {
+function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier | null; suppliers: Supplier[]; close: () => void; saved: (message: string) => void }) {
   const s = editing;
   const [f, setF] = useState<Form>({
     supName: s?.name ?? '', supContact: s?.contact ?? '', supEmail: s?.email ?? '',
     // the saved +60… number is split back into its country and the number
     supCountry: s ? splitPhone(s.phone).iso : 'MY', supPhone: s ? splitPhone(s.phone).national : '',
-    supLead: s ? String(s.leadTime) : '1', supTerms: s?.terms ?? 'Net 30',
+    supLead: s ? String(s.leadTime) : '3', supTerms: s?.terms ?? 'Net 30',
   });
-  const [ings, setIngs] = useState<{ id: string; name: string }[]>(s ? s.ingredients : []);
-  const [query, setQuery] = useState('');
-  const [listOpen, setListOpen] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [serverErrors, setServerErrors] = useState<Form>({});
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
   // check the form (the same check runs again on the server)
-  // (the ingredients this supplier already has stay linked: every ingredient needs a supplier, so one only
-  // leaves by being linked to another supplier)
-  const linked = s ? s.ingredients.map(i => i.id) : [];
-  const ctx = { names: data.suppliers.filter(x => x.id !== s?.id).map(x => x.name.toLowerCase()), ingredientIds: data.ingredients.map(i => i.id), linked };
-  const ids = ings.map(i => i.id);
-  const errors: Form = { ...checkSupplier(f, ids, ctx), ...serverErrors };
+  const ctx = { names: suppliers.filter(x => x.id !== s?.id).map(x => x.name.toLowerCase()) };
+  const errors: Form = { ...checkSupplier(f, ctx), ...serverErrors };
   const err = (id: string) => (touched[id] ? errors[id] : '');
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const set = (id: string, v: string) => { setF(p => ({ ...p, [id]: v })); setServerErrors(({ [id]: _, ...rest }) => rest); };
 
-  // which supplier an ingredient is linked to now (picking it here moves it to this supplier)
-  const ownerOf = (id: string) => data.suppliers.find(x => x.id !== s?.id && x.ingredients.some(i => i.id === id))?.name;
-  const q = query.trim().toLowerCase();
-  const hits = data.ingredients.filter(i => !ids.includes(i.id) && (!q || i.name.toLowerCase().includes(q)));
-
   // save: check everything, then add or update through the API
   async function save() {
-    setTouched({ supName: true, supContact: true, supPhone: true, supEmail: true, supIng: true });
-    if (hasErrors(checkSupplier(f, ids, ctx))) return;
+    setTouched({ supName: true, supContact: true, supPhone: true, supEmail: true, supLead: true, supTerms: true });
+    const local = checkSupplier(f, ctx);
+    if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
-    const body = { ...f, ingredientIds: ids };
-    const r = s ? await send('PUT', `/directory/${s.id}`, body) : await send('POST', '/directory', body);
+    const r = s ? await send('PUT', `/directory/${s.id}`, f) : await send('POST', '/directory', f);
     if (!r.ok) { setState(''); return setServerErrors(r.data.errors ?? { supName: r.data.error || 'Something went wrong. Try again.' }); }
     setState('saved');
-    setTimeout(() => saved(!!s), 900);
+    setTimeout(() => saved(r.data.message), 700);
   }
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mSupT">
       <div className="mh">
-        <div><h2 id="mSupT">{s ? 'Edit supplier' : 'Add supplier'}</h2><div className="ms">Linked ingredients power the restock suggestions.</div></div>
+        <div><h2 id="mSupT">{s ? 'Edit supplier' : 'Add supplier'}</h2><div className="ms">{s ? `${s.id} · ${s.ingredients.length} ingredient${s.ingredients.length === 1 ? '' : 's'} linked` : 'Link ingredients to it from each ingredient’s form.'}</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
-        <Field id="supName" label="Supplier name" error={err('supName')}>
+        <Field id="supName" label="Company name" error={err('supName')}>
           <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', e.target.value)} onBlur={() => touch('supName')} />
         </Field>
         <div className="frow">
           <Field id="supContact" label="Contact person" error={err('supContact')}>
             <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', e.target.value)} onBlur={() => touch('supContact')} />
           </Field>
-          <Field id="supPhone" label="Phone" error={err('supPhone')}>
+          <Field id="supPhone" label="Phone number" error={err('supPhone')}>
             <PhoneInput id="supPhone" iso={f.supCountry} phone={f.supPhone} placeholder={f.supCountry === 'MY' ? '03-1234 5678' : undefined}
               onIso={v => set('supCountry', v)} onPhone={v => set('supPhone', v)} onBlur={() => touch('supPhone')} />
           </Field>
@@ -669,43 +823,13 @@ function SupplierModal({ editing, data, close, saved }: { editing: Supplier | nu
         <Field id="supEmail" label="Email" error={err('supEmail')}>
           <input className="fld" id="supEmail" type="email" placeholder="orders@supplier.com" maxLength={254} autoComplete="off" value={f.supEmail} onChange={e => set('supEmail', e.target.value)} onBlur={() => touch('supEmail')} />
         </Field>
-        <Field id="supIngSearch" label="Ingredients supplied · optional" error={err('supIng')}>
-          <div className="combo">
-            <svg className="ci" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
-            <input className="fld" id="supIngSearch" type="text" placeholder="Search ingredients…" autoComplete="off" style={{ paddingLeft: 32 }}
-              value={query} onChange={e => { setQuery(e.target.value); setListOpen(true); }} onFocus={() => setListOpen(true)}
-              onBlur={() => setTimeout(() => setListOpen(false), 120)}
-              onKeyDown={e => { if (e.key === 'Escape' && listOpen) { e.stopPropagation(); setListOpen(false); } }} />
-            <div className="clist" hidden={!listOpen}>
-              {hits.length ? hits.map(i => (
-                <button key={i.id} type="button" onMouseDown={e => { e.preventDefault(); setIngs([...ings, i]); setQuery(''); }}>
-                  {i.name}{ownerOf(i.id) && <span style={{ color: 'var(--ink3)', fontWeight: 600 }}> · now with {ownerOf(i.id)}</span>}
-                </button>
-              )) : <div className="none">No ingredient matches</div>}
-            </div>
-          </div>
-          <div className="ingchips selchips" style={{ marginTop: 9 }}>
-            {ings.map(i => (
-              <span key={i.id}><span className="nm2">{i.name}</span>
-                {/* one this supplier already has can't be dropped here: it moves when another supplier links it */}
-                {!linked.includes(i.id) && (
-                  <button type="button" className="rmx" aria-label={'Remove ' + i.name} onClick={() => setIngs(ings.filter(x => x.id !== i.id))}>
-                    <svg width="9" height="9" viewBox="0 0 16 16" aria-hidden="true"><path d={P.x} style={stroke(1.6)} /></svg>
-                  </button>
-                )}
-              </span>
-            ))}
-            {!ings.length && <span style={{ borderStyle: 'dashed', color: 'var(--ink3)' }}>Nothing linked yet</span>}
-          </div>
-          <p className="micro" style={{ margin: '8px 2px 0' }}>
-            {linked.length ? 'Ingredients already linked stay until another supplier takes them · every ingredient needs a supplier.' : 'You can link ingredients now or later · an ingredient picked here moves to this supplier.'}
-          </p>
-        </Field>
         <div className="frow">
-          <div className="f"><label htmlFor="supLead">Lead time</label>
-            <select className="fld" id="supLead" value={f.supLead} onChange={e => set('supLead', e.target.value)}>{leadTimes.map(t => <option key={t.days} value={String(t.days)}>{t.label}</option>)}</select></div>
-          <div className="f"><label htmlFor="supTerms">Payment terms</label>
-            <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select></div>
+          <Field id="supLead" label="Lead time (days)" error={err('supLead')}>
+            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', e.target.value)} onBlur={() => touch('supLead')} />
+          </Field>
+          <Field id="supTerms" label="Payment terms" error={err('supTerms')}>
+            <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select>
+          </Field>
         </div>
         <div className="mfoot">
           <button type="button" className="btn btn-ghost" onClick={close}>{s ? 'Discard changes' : 'Cancel'}</button>
