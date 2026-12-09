@@ -421,8 +421,8 @@ Ingredients and view the Menu; general staff may complete orders.
 | `e3ffa6c` | Profile: the business owner can save their name and email again. The check for an email already in use still read `General_Staff.Email`, which the rebuild removed, so every save failed |
 | `09788a3` | Profile: a business type typed under "Others" follows the registration rule (letters and spaces); the profile page had let "&" through and refused accented letters |
 
-The first six were deployed and checked; the popup work was also driven in a headless browser (17 checks). The two
-profile fixes turned up while checking the data dictionary against the code (below).
+Each was deployed and checked; the popup work was also driven in a headless browser (17 checks). The two profile fixes
+turned up while checking the data dictionary against the code (below) and went live with `d48458f`.
 
 ### Data dictionary and ERD (2026-12-10)
 
