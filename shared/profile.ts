@@ -57,7 +57,7 @@ export function checkCompanyProfile(f: Form) {
   if (type === 'oth') {
     if (!other) e.fCoType = 'Type your business type';
     else if (other.length < MIN_TEXT || other.length > 30) e.fCoType = 'Keep it to 2 to 30 characters';
-    else if (!/^[A-Za-z &]+$/.test(other)) e.fCoType = 'Letters and spaces only';
+    else if (!/^[\p{L} ]+$/u.test(other)) e.fCoType = 'Letters and spaces only';   // the same rule as registration
   } else if (!BUSINESS_TYPES.includes(type)) e.fCoType = 'Choose a business type';
 
   const phone = phoneError(get(f, 'coCountry'), get(f, 'coPhoneNum'));
