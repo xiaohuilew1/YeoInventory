@@ -138,14 +138,14 @@ export const Icon = ({ d, size, w = 1.3 }: { d: string; size: number; w?: number
   <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d={d} style={stroke(w)} /></svg>
 );
 
-// ---------- manage categories ----------
+// ---------- manage a company list: ingredient categories, storage locations, menu categories ----------
 
-type CategoriesProps = {
+type ListProps = {
   base: string;                                      // the module's API, e.g. '/api/menu'
-  categories: Category[];                            // the system's list, the ones in use and the ones added here
-  items: { id: string; name: string; categoryId: string }[];
-  extra: string[];                                   // categories added here that no item uses yet
-  setExtra: (names: string[]) => void;
+  path: '/categories' | '/locations';                // the list's routes under it
+  noun: 'category' | 'location';
+  list: Category[];                                  // the company's list, with how many items use each name
+  items: { id: string; name: string; listId: string }[]; // the items, each with the list entry it uses
   plural: (n: number) => string;                     // "1 dish", "2 items"
   title: string;                                     // "Dishes in" / "Ingredients in"
   note: string;                                      // the hint under the move list
@@ -154,86 +154,75 @@ type CategoriesProps = {
   toast: Toast;
 };
 
-export function CategoriesModal({ base, categories, items, extra, setExtra, plural, title, note, close, reload, toast }: CategoriesProps) {
-  const [editId, setEditId] = useState<string | null>(null); // the category whose items are being moved
+// add, rename and remove names (a name can only go while nothing uses it), and move items between them
+export function ListModal({ base, path, noun, list, items, plural, title, note, close, reload, toast }: ListProps) {
+  const [editId, setEditId] = useState<string | null>(null); // the entry whose items are being moved
   const [newName, setNewName] = useState('');
-  const editCat = categories.find(c => c.id === editId);
-
-  // a category is plain text on each item, so one that nothing uses yet lives only on this page
-  const isExtra = (c: Category) => extra.includes(c.name);
+  const editing = list.find(c => c.id === editId);
+  const Noun = noun === 'location' ? 'Location' : 'Category';
+  const plur = noun === 'location' ? 'locations' : 'categories';
 
   // rename when the field is left (an empty name or no change puts the old name back)
   async function rename(c: Category, input: HTMLInputElement) {
     const name = input.value.trim();
     if (!name || name === c.name) { input.value = c.name; return; }
-    if (isExtra(c)) {
-      // checked like a new one, then renamed here (nothing to update yet)
-      const r = await call(base, 'POST', '/categories', { name, extra: extra.filter(x => x !== c.name) });
-      if (!r.ok) { input.value = c.name; return toast(r.data.error, 'err'); }
-      setExtra(extra.map(x => (x === c.name ? name : x)));
-    } else {
-      const r = await call(base, 'PUT', `/categories/${encodeURIComponent(c.id)}`, { name });
-      if (!r.ok) { input.value = c.name; return toast(r.data.error, 'err'); }
-      await reload();
-    }
+    const r = await call(base, 'PUT', `${path}/${encodeURIComponent(c.id)}`, { name });
+    if (!r.ok) { input.value = c.name; return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
+    await reload();
     toast(`“${c.name}” renamed to “${name}”`);
   }
 
-  // delete an empty category
+  // remove a name nothing uses
   async function remove(c: Category) {
-    if (isExtra(c)) setExtra(extra.filter(x => x !== c.name));
-    else {
-      const r = await call(base, 'DELETE', `/categories/${encodeURIComponent(c.id)}`);
-      if (!r.ok) return toast(r.data.error, 'err');
-      await reload();
-    }
+    const r = await call(base, 'DELETE', `${path}/${encodeURIComponent(c.id)}`);
+    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
+    await reload();
     toast(`“${c.name}” removed`);
   }
 
-  // add a new category (kept here until an item uses it)
+  // add a name to the list
   async function add() {
     const name = newName.trim();
-    if (!name) return toast('Give the new category a name', 'err');
-    const r = await call(base, 'POST', '/categories', { name, extra });
-    if (!r.ok) return toast(r.data.error, 'err');
+    if (!name) return toast(`Give the new ${noun} a name`, 'err');
+    const r = await call(base, 'POST', path, { name });
+    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
     setNewName('');
-    setExtra([...extra, name]);
+    await reload();
     toast(`“${name}” added`);
   }
 
-  // move one item to another category
-  async function move(item: { id: string; name: string }, category: string) {
-    const r = await call(base, 'PUT', `/${item.id}/category`, { categoryId: category });
-    if (!r.ok) return toast(r.data.error, 'err');
-    setExtra(extra.filter(x => x !== category));
+  // move one item to another entry of the list
+  async function move(item: { id: string; name: string }, to: string) {
+    const r = await call(base, 'PUT', `/${item.id}/${noun}`, { to });
+    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
     await reload();
-    toast(`“${item.name}” moved to ${category}`);
+    toast(`“${item.name}” moved to ${r.data.name}`);
   }
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mCatsT">
       <div className="mh">
-        <div><h2 id="mCatsT">Manage categories</h2><div className="ms">Rename a category, add a new one, or remove an empty one.</div></div>
+        <div><h2 id="mCatsT">Manage {plur}</h2><div className="ms">Add a {noun}, rename one, or remove one nothing uses.</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
-        {!editCat ? (
+        {!editing ? (
           <div>
             <div>
-              {!categories.length && <div className="ceempty">No categories yet.</div>}
-              {categories.map(c => (
+              {!list.length && <div className="ceempty">No {plur} yet · add your first one below.</div>}
+              {list.map(c => (
                 <div className="crow" key={c.id + c.name}>
-                  <input className="fld" defaultValue={c.name} maxLength={50} aria-label="Category name"
+                  <input className="fld" defaultValue={c.name} maxLength={50} aria-label={`${Noun} name`}
                     onBlur={e => rename(c, e.currentTarget)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
                   <span className="ccnt num">{c.count} {plural(c.count)}</span>
-                  <button type="button" className="ebtn" aria-label="Edit category" onClick={() => setEditId(c.id)}><Icon d={P.pencil} size={13} /></button>
-                  <button type="button" className="rm" aria-label="Delete category" onClick={() => remove(c)}><Icon d={P.trash} size={13} /></button>
+                  <button type="button" className="ebtn" aria-label={`Move items of ${c.name}`} onClick={() => setEditId(c.id)}><Icon d={P.pencil} size={13} /></button>
+                  <button type="button" className="rm" aria-label={`Delete ${c.name}`} onClick={() => remove(c)}><Icon d={P.trash} size={13} /></button>
                 </div>
               ))}
             </div>
             <div className="oline catadd" style={{ marginTop: 14 }}>
-              <span>New category:</span>
-              <input type="text" maxLength={50} aria-label="New category name" value={newName} onChange={e => setNewName(e.target.value)}
+              <span>New {noun}:</span>
+              <input type="text" maxLength={50} aria-label={`New ${noun} name`} value={newName} onChange={e => setNewName(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
               <button type="button" className="btn btn-ghost" style={{ flex: '0 0 auto', padding: '9px 18px', fontSize: 13 }} onClick={add}>Add</button>
             </div>
@@ -242,17 +231,17 @@ export function CategoriesModal({ base, categories, items, extra, setExtra, plur
         ) : (
           <div>
             <button type="button" className="cback" onClick={() => setEditId(null)}><Icon d={P.back} size={13} w={1.6} /><span>Back</span></button>
-            <div className="cehead">{title} {editCat.name}</div>
+            <div className="cehead">{title} {editing.name}</div>
             <div>
-              {items.filter(i => i.categoryId === editCat.id).map(i => (
+              {items.filter(i => i.listId === editing.id).map(i => (
                 <div className="cerow" key={i.id}>
                   <span className="cen">{i.name}</span>
-                  <select className="fld cesel" aria-label="Category" value={editCat.id} onChange={e => move(i, e.target.value)}>
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  <select className="fld cesel" aria-label={Noun} value={editing.id} onChange={e => move(i, e.target.value)}>
+                    {list.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
               ))}
-              {!editCat.count && <div className="ceempty">Nothing in this category. You can go back and delete it.</div>}
+              {!editing.count && <div className="ceempty">Nothing uses this {noun}. You can go back and delete it.</div>}
             </div>
             <p className="cenote">{note}</p>
           </div>

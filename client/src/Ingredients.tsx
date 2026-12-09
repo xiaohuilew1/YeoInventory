@@ -1,109 +1,99 @@
-// Ingredients: the register with batches, stock adjust, categories, archive and audit trail.
+// Ingredients: the register with batches and expiry status, the company's categories and storage locations,
+// the daily work (receive a delivery, record wastage, record a stock count) and each ingredient's movement history.
+// Everyone does the daily work; the business owner and administrators also manage the register.
 // Markup, CSS and copy follow design/ingredients.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
-import { api, go, pageZoom, User } from './api';
+import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  CategoriesModal, AuditModal, Toast, Category,
+  ListModal, AuditModal, Category,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
-  unitGroups, removeReasons, WASTE_REASONS, fmtQty, round3, todayIso, daysUntil,
-  checkIngredient, checkReceive, checkRemove,
+  unitGroups, removeReasons, fmtQty, round3, todayIso, daysUntil, expiryStatus,
+  checkIngredient, checkReceive, checkRemove, checkCount,
 } from '../../shared/ingredients';
-import type { MovementType } from '../../shared/codes';
+import { COUNT_CORRECTION, type MovementType } from '../../shared/codes';
 
-// ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier); a category is its name
-type Batch = { id: string; code: string; received: string; expires: string; qty: number; usedUp: string | null };
+// ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier)
+type Batch = { id: string; received: string; expires: string | null; received_qty: number; qty: number; poId: string | null; usedUp: string | null };
 type Ingredient = {
-  id: string; sku: string; name: string; unit: string; min: number; cost: number; location: string;
-  categoryId: string; category: string; supplierId: string; supplier: string;   // every ingredient has a supplier
-  archived: boolean; qty: number; batches: Batch[]; done: Batch[];
+  id: string; name: string; unit: string; qty: number; min: number; cost: number; location: string; category: string;
+  supplierId: string; supplier: string; archived: boolean; unitLocked: boolean; canDelete: boolean; activeItems: number;
+  batches: Batch[]; expiry: string | null; done: Batch[];
 };
-type Data = { ingredients: Ingredient[]; categories: Category[]; locations: string[]; suppliers: { id: string; name: string }[] };
-type Status = 'in' | 'low' | 'out' | 'exp';
+type Data = { ingredients: Ingredient[]; categories: Category[]; locations: Category[]; suppliers: { id: string; name: string }[] };
+type Status = 'in' | 'low' | 'out';
+type ModalName = 'add' | 'adj' | 'del' | 'arch' | 'cats' | 'locs' | 'audit';
 
 // call the ingredients API
 const send = (method: string, path: string, body?: object) => call('/api/ingredients', method, path, body);
 
 // ---------- small helpers ----------
 
-// days until the nearest batch that has not expired yet (null when there is none)
-function nearestDays(g: Ingredient) {
-  const days = g.batches.map(b => daysUntil(b.expires)).filter(d => d >= 0);
-  return days.length ? Math.min(...days) : null;
-}
-
-// the ingredient's status: out of stock, low stock, expiring within 7 days, or in stock
+// the stock status: out of stock at 0, low stock at or below the minimum level, otherwise in stock
 function statusOf(g: Ingredient): Status {
   if (g.qty <= 0) return 'out';
-  if (g.qty < g.min) return 'low';
-  const d = nearestDays(g);
-  if (d !== null && d <= 7) return 'exp';
+  if (g.qty <= g.min) return 'low';
   return 'in';
 }
-const ST: Record<Status, [string, string]> = { in: ['In stock', 'in'], low: ['Low stock', 'low'], out: ['Out of stock', 'out'], exp: ['Expiring soon', 'exp'] };
-
-// the "Nearest expiry" cell: text and colour
-function expLabel(g: Ingredient): [string, string] {
-  if (!g.batches.length) return ['No batches', 'grey'];
-  const d = nearestDays(g);
-  if (d === null) return ['Expired', 'red'];
-  if (d === 0) return ['Today', 'red'];
-  if (d === 1) return ['Tomorrow', 'amber'];
-  if (d <= 7) return [`In ${d} days`, 'amber'];
-  const next = g.batches.find(b => daysUntil(b.expires) === d)!;
-  return [fmtDate(next.expires), 'grey'];
-}
-
-// a batch's chip: expired, expiring within 7 days, or fresh
-function batchChip(b: Batch): [string, string] {
-  const d = daysUntil(b.expires);
-  if (d < 0) return ['Expired', 'expired'];
-  if (d <= 7) return ['Expiring soon', 'soon'];
-  return ['Fresh', 'fresh'];
-}
-
-// the batch to use first: the one with the nearest expiry that hasn't expired (batches come sorted by expiry)
-const useFirstId = (g: Ingredient) => g.batches.find(b => daysUntil(b.expires) >= 0)?.id;
-
-// the storage area of a location: "Chiller 1 · Shelf 2" becomes "Chiller 1"
-const areaOf = (loc: string) => loc.split(' · ')[0];
+const ST: Record<Status, [string, string]> = { in: ['In stock', 'in'], low: ['Low stock', 'low'], out: ['Out of stock', 'out'] };
 
 // "0 days" reads as today, "1" as tomorrow
 const relDay = (d: number) => (d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
 
-const UNIT_NAMES: Record<string, string> = { kg: 'kilograms (kg)', l: 'litres (l)', pcs: 'pieces (pcs)' };
+// the expiry status cell (from the batch that expires first): text and colour
+function expiryCell(g: Ingredient): [string, string] {
+  if (!g.batches.length) return ['No stock', 'grey'];
+  if (!g.expiry) return ['No expiry', 'grey'];
+  const s = expiryStatus(g.expiry);
+  if (s === 'Expired') return [`Expired · ${fmtDate(g.expiry)}`, 'red'];
+  if (s === 'Expiring Soon') return [`Expiring Soon · ${relDay(daysUntil(g.expiry))}`, 'amber'];
+  return [`Fresh · ${fmtDate(g.expiry)}`, 'grey'];
+}
+// expired or expiring within 7 days
+const expiringOrExpired = (g: Ingredient) => !g.archived && ['Expired', 'Expiring Soon'].includes(expiryStatus(g.expiry));
+
+// a batch's chip: expired, expiring within 7 days, fresh, or no expiry date
+function batchChip(b: Batch): [string, string] {
+  const s = expiryStatus(b.expires);
+  if (s === 'Expired') return ['Expired', 'expired'];
+  if (s === 'Expiring Soon') return ['Expiring Soon', 'soon'];
+  return [s === 'Fresh' ? 'Fresh' : 'No expiry', 'fresh'];
+}
+
+// the batch used first: the one that expires first and hasn't expired (batches come sorted by expiry, no expiry last)
+const useFirstId = (g: Ingredient) => g.batches.find(b => !b.expires || daysUntil(b.expires) >= 0)?.id;
+
+const UNIT_NAMES: Record<string, string> = { kg: 'kilograms (kg)', g: 'grams (g)', L: 'litres (L)', ml: 'millilitres (ml)', pcs: 'pieces (pcs)' };
 
 // ---------- the page ----------
 
 export default function Ingredients({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const [filter, setFilter] = useState({ q: '', status: 'all', cat: 'all' });
-  const [view, setView] = useState<'cat' | 'loc' | 'all'>('loc');
+  const [filter, setFilter] = useState({ q: '', status: 'all', cat: 'all', loc: 'all' });
+  const [view, setView] = useState<'cat' | 'loc' | 'all'>('cat');
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const [closedGroups, setClosedGroups] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ g: Ingredient; top: number; left: number; at: number } | null>(null);
   const [panelId, setPanelId] = useState<string | null>(null);
-  const [extraCats, setExtraCats] = useState<string[]>([]); // categories added in Manage categories that no ingredient uses yet
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTimer, setPanelTimer] = useState(0);
-  const modal = useModal<'add' | 'adj' | 'del' | 'cats' | 'audit'>();
+  const modal = useModal<ModalName>();
   const [target, setTarget] = useState<Ingredient | null>(null); // the ingredient the open modal is about
   const { toast, el: toastEl } = useToast();
+  const boss = manages(me);
 
-  // load the signed-in user and the register
+  // load the register
   async function load() {
     const r = await send('GET', '');
     if (r.ok) setData(r.data);
   }
-  useEffect(() => {
-    load();
-  }, []);
+  useEffect(() => { load(); }, []);
 
   // entrance animation once the page has its data
-  const ready = !!(me && data);
+  const ready = !!data;
   useEffect(() => {
     if (!ready) return;
     document.documentElement.classList.add('anim');
@@ -115,7 +105,7 @@ export default function Ingredients({ me }: { me: User }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (modal.name) closeModal();
+      if (modal.name) modal.close();
       else if (panelId) closePanel();
     };
     document.addEventListener('keydown', onKey);
@@ -135,12 +125,11 @@ export default function Ingredients({ me }: { me: User }) {
     return () => { document.removeEventListener('click', onClick); window.removeEventListener('scroll', onScroll, true); };
   }, [menu]);
 
-  // open a modal about an ingredient (or none), close the open modal
-  function openModal(name: 'add' | 'adj' | 'del' | 'cats' | 'audit', g: Ingredient | null = null) {
+  // open a modal about an ingredient (or none)
+  function openModal(name: ModalName, g: Ingredient | null = null) {
     setTarget(g);
     modal.open(name);
   }
-  const closeModal = modal.close;
 
   // open / close the ingredient detail slide-over
   function openPanel(g: Ingredient) {
@@ -155,16 +144,13 @@ export default function Ingredients({ me }: { me: User }) {
 
   if (!data) return null;
   const ingredients = data.ingredients;
-  // the categories to show: the system's list, the ones in use, and the ones added on this page
-  const cats: Category[] = [...data.categories, ...extraCats.filter(n => !data.categories.some(c => c.name === n)).map(n => ({ id: n, name: n, count: 0 }))];
-  const pageData: Data = { ...data, categories: cats };
 
   // ---------- actions ----------
 
   // a modal saved something: reload the register, then close the modal and confirm with a toast
   async function saved(msg: string, delay = 0) {
     await load();
-    setTimeout(() => { closeModal(); toast(msg); }, delay);
+    setTimeout(() => { modal.close(); toast(msg); }, delay);
   }
 
   // archive or restore from the row
@@ -173,7 +159,7 @@ export default function Ingredients({ me }: { me: User }) {
     if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
     setOpenRows(o => ({ ...o, [g.id]: false }));
     await load();
-    toast(archive ? `${g.name} moved to Archived. Find it under the Archived filter.` : `${g.name} restored to the register`);
+    toast(r.data.message);
   }
 
   // the row's "..." menu
@@ -185,44 +171,44 @@ export default function Ingredients({ me }: { me: User }) {
     const g = menu!.g;
     setMenu(null);
     if (action === 'edit') openModal('add', g);
-    else if (action === 'delete') openModal('del', g);
-    else setArchived(g, true);
+    else openModal(action === 'delete' ? 'del' : 'arch', g);
   }
 
   // ---------- what the register shows ----------
 
   // tiles: tracked, low, out, expiring within 7 days (archived ingredients don't count)
   const active = ingredients.filter(g => !g.archived);
-  const expiring = active.filter(g => g.qty > 0 && (nearestDays(g) ?? 99) <= 7)
-    .sort((a, b) => nearestDays(a)! - nearestDays(b)!);
-  const expSub = expiring.length
-    ? `within 7 days · earliest: ${expiring[0].name.toLowerCase()}, ${relDay(nearestDays(expiring[0])!)}`
-    : 'within 7 days';
+  const expiring = active.filter(g => expiryStatus(g.expiry) === 'Expiring Soon').sort((a, b) => (a.expiry! < b.expiry! ? -1 : 1));
+  const expired = active.filter(g => expiryStatus(g.expiry) === 'Expired').length;
+  const expSub = [
+    expiring.length ? `earliest: ${expiring[0].name.toLowerCase()}, ${relDay(daysUntil(expiring[0].expiry!))}` : 'within 7 days',
+    expired ? `${expired} with expired stock` : '',
+  ].filter(Boolean).join(' · ');
 
-  // the rows that pass the search, the status chip and the category filter
+  // the rows that pass the search (name), the status chip, the category and the location
+  const q = filter.q.trim().toLowerCase();
   const list = ingredients.filter(g => {
     if (filter.status === 'arch') { if (!g.archived) return false; }
     else {
       if (g.archived) return false;
-      if (filter.status === 'exp' && !(g.qty > 0 && (nearestDays(g) ?? 99) <= 7)) return false;
-      if (filter.status === 'low' || filter.status === 'out') { if (statusOf(g) !== filter.status) return false; }
+      if (filter.status === 'exp' && !expiringOrExpired(g)) return false;
+      if ((filter.status === 'low' || filter.status === 'out') && statusOf(g) !== filter.status) return false;
     }
-    if (filter.cat !== 'all' && String(g.categoryId) !== filter.cat) return false;
-    const q = filter.q.trim().toLowerCase();
-    return !q || `${g.name} ${g.sku} ${g.category} ${g.supplier}`.toLowerCase().includes(q);
+    if (filter.cat !== 'all' && g.category !== filter.cat) return false;
+    if (filter.loc !== 'all' && g.location !== filter.loc) return false;
+    return !q || g.name.toLowerCase().includes(q);
   });
 
-  // group the rows by category or by storage area (or not at all)
+  // group the rows by category or by storage location (or not at all)
   const groups: [string, Ingredient[]][] = view === 'all'
     ? [['', list]]
-    : (view === 'cat' ? cats.map(c => c.name) : [...new Set(list.map(g => areaOf(g.location)))].sort())
-      .map(name => [name, list.filter(g => (view === 'cat' ? g.category : areaOf(g.location)) === name)] as [string, Ingredient[]])
-      .filter(([, items]) => items.length > 0);
+    : [...new Set(list.map(g => (view === 'cat' ? g.category : g.location)))].sort((a, b) => a.localeCompare(b))
+      .map(name => [name, list.filter(g => (view === 'cat' ? g.category : g.location) === name)] as [string, Ingredient[]]);
 
   // one ingredient row plus its folding batch row
   let rowIndex = 0;
   function renderRow(g: Ingredient) {
-    const s = statusOf(g), [expText, expCls] = expLabel(g), isOpen = !!openRows[g.id], uf = useFirstId(g);
+    const s = statusOf(g), [expText, expCls] = expiryCell(g), isOpen = !!openRows[g.id], uf = useFirstId(g);
     const toggle = () => setOpenRows(o => ({ ...o, [g.id]: !o[g.id] }));
     return [
       <tr key={g.id} className={'ingrow' + (isOpen ? ' open' : '')} style={{ '--rd': (rowIndex++ * 0.04).toFixed(2) + 's' } as CSSProperties}
@@ -231,7 +217,7 @@ export default function Ingredients({ me }: { me: User }) {
           <span className="ic"><Icon d={P.box} size={15} w={1.2} /></span>
           <div>
             <button className="nmbtn" type="button" onClick={e => { e.stopPropagation(); openPanel(g); }}>{g.name}</button>
-            <div className="sku">{g.sku}</div>
+            <div className="sku">{g.id} · {g.category}</div>
           </div>
           {s !== 'in' && !g.archived && <span className={'badge ' + ST[s][1]}><i></i>{ST[s][0]}</span>}
           <svg className="chev" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d={P.chev} style={stroke(1.6)} /></svg>
@@ -246,13 +232,15 @@ export default function Ingredients({ me }: { me: User }) {
         <td><div className="suptd" title={g.supplier}>{g.supplier}</div></td>
         <td><div className="acts">
           {g.archived
-            ? <button className="btn btn-ghost" onClick={e => { e.stopPropagation(); setArchived(g, false); }}>Restore</button>
+            ? boss && <button className="btn btn-ghost" onClick={e => { e.stopPropagation(); setArchived(g, false); }}>Restore</button>
             : <>
-              <button className="btn btn-ghost" onClick={e => { e.stopPropagation(); openModal('adj', g); }}>Adjust</button>
-              <button className="dotsb" aria-label="More actions" aria-haspopup="menu"
-                onClick={e => { e.stopPropagation(); openRowMenu(e.currentTarget, g); }}>
-                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8h.01M8 8h.01M12.8 8h.01" style={stroke(2.6)} /></svg>
-              </button>
+              <button className="btn btn-ghost" onClick={e => { e.stopPropagation(); openModal('adj', g); }}>Update stock</button>
+              {boss && (
+                <button className="dotsb" aria-label="More actions" aria-haspopup="menu"
+                  onClick={e => { e.stopPropagation(); openRowMenu(e.currentTarget, g); }}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8h.01M8 8h.01M12.8 8h.01" style={stroke(2.6)} /></svg>
+                </button>
+              )}
             </>}
         </div></td>
       </tr>,
@@ -266,16 +254,16 @@ export default function Ingredients({ me }: { me: User }) {
                   const [chip, cls] = batchChip(b);
                   return (
                     <tr key={b.id}>
-                      <td className="num" style={{ fontWeight: 600 }}>{b.code}{b.id === uf && <span className="ufirst">Use first</span>}</td>
-                      <td>{fmtDate(b.received)}</td><td>{fmtDate(b.expires)}</td>
-                      <td className="num">{fmtQty(b.qty)} {g.unit}</td>
+                      <td className="num" style={{ fontWeight: 600 }}>{b.id}{b.id === uf && <span className="ufirst">Use first</span>}</td>
+                      <td>{fmtDate(b.received)}</td><td>{b.expires ? fmtDate(b.expires) : 'No expiry'}</td>
+                      <td className="num">{fmtQty(b.qty)} of {fmtQty(b.received_qty)} {g.unit}</td>
                       <td><span className={'bchip ' + cls}>{chip}</span></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            <div className="fifonote">The oldest usable batch is always used first, so nothing expires at the back of the shelf.</div>
+            <div className="fifonote">Orders use the batch that expires first · expired batches are skipped.</div>
           </> : <div style={{ fontSize: 13, color: 'var(--ink3)' }}>No batches on hand. Receiving a delivery will create one.</div>}
         </div></div></div></td>
       </tr>,
@@ -283,6 +271,7 @@ export default function Ingredients({ me }: { me: User }) {
   }
 
   const panelG = ingredients.find(g => g.id === panelId) ?? null;
+  const listId = (l: Category[], name: string) => l.find(c => c.name === name)?.id ?? '';
 
   return (
     <>
@@ -294,10 +283,13 @@ export default function Ingredients({ me }: { me: User }) {
           <h1>Ingredients</h1>
           <p className="sub">Track stock and expiry in one place.</p>
         </div>
-        <div className="cta">
-          <button className="btn btn-ghost" style={{ padding: '11px 18px', fontSize: 13 }} onClick={() => openModal('cats')}>Manage categories</button>
-          <button className="btn btn-dark" onClick={() => openModal('add')}>+ Add ingredient</button>
-        </div>
+        {boss && (
+          <div className="cta">
+            <button className="btn btn-ghost" style={{ padding: '11px 18px', fontSize: 13 }} onClick={() => openModal('cats')}>Manage categories</button>
+            <button className="btn btn-ghost" style={{ padding: '11px 18px', fontSize: 13 }} onClick={() => openModal('locs')}>Manage locations</button>
+            <button className="btn btn-dark" onClick={() => openModal('add')}>+ Add ingredient</button>
+          </div>
+        )}
       </div>
 
       {/* stat tiles */}
@@ -309,7 +301,7 @@ export default function Ingredients({ me }: { me: User }) {
         <div className="tile glassP" style={{ '--d': '.11s' } as CSSProperties}>
           <div className="l">Low stock</div>
           <div className="v amber num"><Count to={active.filter(g => statusOf(g) === 'low').length} /></div>
-          <div className="s">below their minimum level</div>
+          <div className="s">at or below their minimum level</div>
         </div>
         <div className="tile glassP" style={{ '--d': '.17s' } as CSSProperties}>
           <div className="l">Out of stock</div>
@@ -327,23 +319,29 @@ export default function Ingredients({ me }: { me: User }) {
       <section className="register glassP" style={{ '--d': '.3s' } as CSSProperties}>
         <div className="rhead">
           <div className="search-tbl">
-            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.4 10.4l3.1 3.1" style={stroke(1.5)} /></svg>
-            <input type="text" placeholder="Search ingredients…" aria-label="Search ingredients" value={filter.q}
+            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
+            <input type="text" placeholder="Search by name…" aria-label="Search ingredients by name" value={filter.q}
               onChange={e => setFilter({ ...filter, q: e.target.value })} />
           </div>
-          <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
-            <Icon d={P.clock} size={13} />View audit trail
-          </button>
+          {boss && (
+            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
+              <Icon d={P.clock} size={13} />View audit trail
+            </button>
+          )}
         </div>
         <div className="chipsrow">
           <div className="chips" role="group" aria-label="Quick filters">
-            {[['all', 'All'], ['low', 'Low stock'], ['out', 'Out of stock'], ['exp', 'Expiring soon'], ['arch', 'Archived']].map(([key, label]) => (
+            {[['all', 'All'], ['low', 'Low stock'], ['out', 'Out of stock'], ['exp', 'Expiring or expired'], ...(boss ? [['arch', 'Archived']] : [])].map(([key, label]) => (
               <button key={key} aria-pressed={filter.status === key} onClick={() => setFilter({ ...filter, status: key })}>{label}</button>
             ))}
           </div>
           <select className="selp" aria-label="Category" value={filter.cat} onChange={e => setFilter({ ...filter, cat: e.target.value })}>
             <option value="all">All categories</option>
-            {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+          <select className="selp" aria-label="Storage location" value={filter.loc} onChange={e => setFilter({ ...filter, loc: e.target.value })}>
+            <option value="all">All locations</option>
+            {data.locations.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
           </select>
           <div className="tabs" role="tablist" aria-label="View">
             <button role="tab" aria-selected={view === 'cat'} onClick={() => setView('cat')}>By category</button>
@@ -354,10 +352,10 @@ export default function Ingredients({ me }: { me: User }) {
         <div className="tblwrap">
           <table aria-label="Ingredient register">
             <thead><tr>
-              <th>Ingredient</th><th>Current stock</th><th>Nearest expiry</th><th>Minimum level</th><th>Location</th><th>Supplier</th><th style={{ textAlign: 'right' }}>Actions</th>
+              <th>Ingredient</th><th>Current stock</th><th>Expiry status</th><th>Minimum level</th><th>Location</th><th>Supplier</th><th style={{ textAlign: 'right' }}>Actions</th>
             </tr></thead>
             {/* a new key when the view or filters change replays the row animation, like the mock */}
-            <tbody key={view + filter.status + filter.cat}>
+            <tbody key={view + filter.status + filter.cat + filter.loc}>
               {groups.map(([name, items]) => (view === 'all' ? items.map(renderRow) : [
                 <tr key={'g' + name} className={'catrow' + (closedGroups[name] ? ' closed' : '')} aria-expanded={!closedGroups[name]}
                   onClick={() => setClosedGroups(c => ({ ...c, [name]: !c[name] }))}>
@@ -374,12 +372,18 @@ export default function Ingredients({ me }: { me: User }) {
           {!ingredients.length ? (
             <div className="empty">
               <div className="t">No ingredients yet</div>
-              <div className="s">Add your first ingredient</div>
-              <button className="btn btn-dark" style={{ marginTop: 16 }} onClick={() => openModal('add')}>+ Add ingredient</button>
+              {boss ? <>
+                <div className="s">{!data.categories.length || !data.locations.length
+                  ? 'Start with your categories and storage locations, then add your first ingredient.'
+                  : 'Add your first ingredient'}</div>
+                <button className="btn btn-dark" style={{ marginTop: 16 }} onClick={() => openModal(!data.categories.length ? 'cats' : !data.locations.length ? 'locs' : 'add')}>
+                  {!data.categories.length ? 'Manage categories' : !data.locations.length ? 'Manage locations' : '+ Add ingredient'}
+                </button>
+              </> : <div className="s">The business owner or an administrator adds ingredients.</div>}
             </div>
           ) : !list.length && (
             <div className="empty">
-              <div className="t">No ingredients match</div>
+              <div className="t">No ingredients found</div>
               <div className="s">Try a different search or clear the filters.</div>
             </div>
           )}
@@ -387,27 +391,47 @@ export default function Ingredients({ me }: { me: User }) {
       </section>
 
       {/* modals */}
-      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) closeModal(); }}>
-        {modal.name === 'add' && <IngredientModal data={pageData} editing={target} close={closeModal} saved={msg => saved(msg, 900)} />}
-        {modal.name === 'adj' && target && <AdjustModal g={ingredients.find(g => g.id === target.id) ?? target} close={closeModal} saved={saved} />}
+      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
+        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} saved={msg => saved(msg, 900)} openList={n => modal.open(n)} />}
+        {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} />}
         {modal.name === 'cats' && (
-          <CategoriesModal base="/api/ingredients" categories={cats} items={ingredients} extra={extraCats} setExtra={setExtraCats} close={closeModal} reload={load} toast={toast}
-            plural={n => (n === 1 ? 'item' : 'items')} title="Ingredients in"
-            note="Use the dropdown to move an ingredient to another category. An empty category can then be deleted." />
+          <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
+            items={ingredients.map(g => ({ id: g.id, name: g.name, listId: listId(data.categories, g.category) }))}
+            plural={n => (n === 1 ? 'ingredient' : 'ingredients')} title="Ingredients in"
+            note="Use the dropdown to move an ingredient to another category. A category nothing uses can then be deleted." />
         )}
-        {modal.name === 'audit' && <AuditModal base="/api/ingredients" subtitle="Who added, edited or deleted ingredients." close={closeModal} />}
+        {modal.name === 'locs' && (
+          <ListModal base="/api/ingredients" path="/locations" noun="location" list={data.locations} close={modal.close} reload={load} toast={toast}
+            items={ingredients.map(g => ({ id: g.id, name: g.name, listId: listId(data.locations, g.location) }))}
+            plural={n => (n === 1 ? 'ingredient' : 'ingredients')} title="Stored in"
+            note="Use the dropdown to move an ingredient to another location. A location nothing uses can then be deleted." />
+        )}
+        {modal.name === 'audit' && <AuditModal base="/api/ingredients" subtitle="Who added, edited or deleted ingredients, batches, categories and locations." close={modal.close} />}
+        {modal.name === 'arch' && target && (
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchT">
+            <div className="mb" style={{ paddingTop: 24 }}>
+              <div className="dlg-icon" style={{ background: 'var(--chip)', color: 'var(--ink2)' }}><Icon d={P.archive} size={18} /></div>
+              <h2 id="mArchT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>Archive <span>{target.name.toLowerCase()}</span>?</h2>
+              <p className="dlgp">It leaves the register and recipes can no longer use it. Its history stays · find it under the Archived filter and restore it any time.</p>
+              <div className="dbtns">
+                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
+                <button className="btn btn-dark" onClick={() => { modal.close(); setArchived(target, true); }}>Archive ingredient</button>
+              </div>
+            </div>
+          </div>
+        )}
         {modal.name === 'del' && target && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mDelT">
             <div className="mb" style={{ paddingTop: 24 }}>
               <div className="dlg-icon"><Icon d={P.trash} size={18} /></div>
               <h2 id="mDelT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>Delete <span>{target.name.toLowerCase()}</span>?</h2>
-              <p className="dlgp">The ingredient, its batches and its stock moves will be <b>deleted</b>. One that a recipe, an order or a purchase order uses can’t be deleted · <b>archive it instead</b>. The deletion stays in the audit trail.</p>
+              <p className="dlgp">It was never used, so the ingredient and its deliveries will be <b>deleted</b>. The deletion stays in the audit trail.</p>
               <div className="dbtns">
-                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={closeModal}>Cancel</button>
+                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
                 <button className="btn btn-red-solid" onClick={async () => {
                   const r = await send('DELETE', '/' + target.id);
-                  if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
-                  saved(`${target.name} removed from the register`);
+                  if (!r.ok) { modal.close(); return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
+                  saved(r.data.message);
                 }}>Delete ingredient</button>
               </div>
             </div>
@@ -418,7 +442,7 @@ export default function Ingredients({ me }: { me: User }) {
       {/* ingredient detail slide-over */}
       <div className={'scrim' + (panelOpen ? ' open' : '')} hidden={!panelG} onClick={closePanel}></div>
       {panelG && (
-        <DetailPanel g={panelG} open={panelOpen} close={closePanel} toast={toast}
+        <DetailPanel g={panelG} open={panelOpen} close={closePanel} boss={boss}
           edit={() => { closePanel(); openModal('add', panelG); }}
           adjust={() => { closePanel(); openModal('adj', panelG); }} />
       )}
@@ -427,7 +451,7 @@ export default function Ingredients({ me }: { me: User }) {
       <div className={'rowmenu' + (menu ? ' open' : '')} role="menu" aria-label="Row actions" style={menu ? { top: menu.top, left: menu.left } : undefined}>
         <button type="button" role="menuitem" onClick={() => menuAction('edit')}><Icon d={P.pencil} size={13} />Edit</button>
         <button type="button" role="menuitem" onClick={() => menuAction('archive')}><Icon d={P.archive} size={13} />Archive</button>
-        <button type="button" className="del" role="menuitem" onClick={() => menuAction('delete')}><Icon d={P.trash} size={13} />Delete</button>
+        {menu?.g.canDelete && <button type="button" className="del" role="menuitem" onClick={() => menuAction('delete')}><Icon d={P.trash} size={13} />Delete</button>}
       </div>
 
       {toastEl}
@@ -440,12 +464,14 @@ export default function Ingredients({ me }: { me: User }) {
 const ADD_FIELDS = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', 'aSup', 'aLoc'];
 const allTouched = () => Object.fromEntries(ADD_FIELDS.map(k => [k, true]));
 
-function IngredientModal({ data, editing, close, saved }: { data: Data; editing: Ingredient | null; close: () => void; saved: (msg: string) => void }) {
+function IngredientModal({ data, editing, close, saved, openList }: {
+  data: Data; editing: Ingredient | null; close: () => void; saved: (msg: string) => void; openList: (n: 'cats' | 'locs') => void;
+}) {
   const g = editing;
   const [f, setF] = useState<Form>({
-    aName: g?.name ?? '', aCat: g?.category ?? '', aCatNew: '', aUnit: g?.unit ?? '',
+    aName: g?.name ?? '', aCat: g?.category ?? '', aUnit: g?.unit ?? '',
     aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
-    aSup: g?.supplierId ?? '', aLoc: g?.location ?? '', aLocNew: '',
+    aSup: g?.supplierId ?? '', aLoc: g?.location ?? '',
   });
   const [touched, setTouched] = useState<Record<string, boolean>>(g ? allTouched() : {});
   const [serverErrors, setServerErrors] = useState<Form>({});
@@ -453,14 +479,14 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
   // check the form against the rest of the register (the same check runs again on the server)
-  // storage locations: the system's list plus the ones in use
-  const locations = data.locations;
   const ctx = {
     editing: !!g,
     names: data.ingredients.filter(i => i.id !== g?.id).map(i => i.name.toLowerCase()),
     categories: data.categories.map(c => c.name),
     supplierIds: data.suppliers.map(s => s.id),
-    locations,
+    locations: data.locations.map(c => c.name),
+    unitLocked: !!g?.unitLocked,
+    unit: g?.unit,
   };
   const errors: Form = { ...checkIngredient(f, ctx), ...serverErrors };
   // a field shows its error once it has been left (blur) or the form was submitted
@@ -469,8 +495,7 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
   // update a field (and forget any server error on it)
   function set(id: string, value: string) {
     setF(p => ({ ...p, [id]: value }));
-    const errorField = id === 'aCatNew' ? 'aCat' : id === 'aLocNew' ? 'aLoc' : id;
-    setServerErrors(({ [errorField]: _, ...rest }) => rest);
+    setServerErrors(({ [id]: _, ...rest }) => rest);
   }
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const bind = (id: string) => ({ id, value: f[id], onChange: (e: { target: { value: string } }) => set(id, e.target.value), onBlur: () => touch(id) });
@@ -479,7 +504,8 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
   async function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(allTouched());
-    if (hasErrors(checkIngredient(f, ctx))) return;
+    const local = checkIngredient(f, ctx);
+    if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
     const r = g ? await send('PUT', '/' + g.id, f) : await send('POST', '', f);
     if (!r.ok) {
@@ -488,68 +514,73 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
       return;
     }
     setState('saved');
-    saved(g ? 'Ingredient updated' : 'Ingredient added to the register');
+    saved(r.data.message);
   }
 
   // the unit list, filtered by what has been typed
   const q = f.aUnit.trim().toLowerCase();
   const unitHits = unitGroups.map(([group, list]) => [group, list.filter(u => u.toLowerCase().includes(q))] as const).filter(([, list]) => list.length);
+  const listLink = (n: 'cats' | 'locs', text: string) => (
+    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); openList(n); }}>{text}</a></p>
+  );
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
       <div className="mh">
-        <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">Only the basics. You can refine costs later.</div></div>
+        <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">{g ? `${g.id} · stock changes go through Update stock` : 'A quantity above 0 comes in as the first batch.'}</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
         <form noValidate onSubmit={submit}>
           <Field id="aName" label="Name" error={err('aName')}>
-            <input className="fld" type="text" placeholder="e.g. Dark chocolate couverture" {...bind('aName')} />
+            <input className="fld" type="text" maxLength={100} placeholder="e.g. Basmati rice" {...bind('aName')} />
           </Field>
           <div className="frow">
             <Field id="aCat" label="Category" error={err('aCat')}>
-              <select className="fld" {...bind('aCat')} onChange={e => { set('aCat', e.target.value); if (e.target.value === '__new') setTimeout(() => document.getElementById('aCatNew')?.focus(), 0); }}>
-                <option value="" disabled hidden>Select a category</option>
+              <select className="fld" {...bind('aCat')} disabled={!data.categories.length}>
+                <option value="" disabled hidden>{data.categories.length ? 'Select a category' : 'No categories yet'}</option>
                 {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                <option value="__new">Others…</option>
               </select>
-              <div className="oline" hidden={f.aCat !== '__new'}>
-                <span>Others:</span><input id="aCatNew" type="text" aria-label="New category name" value={f.aCatNew} onChange={e => set('aCatNew', e.target.value)} />
-              </div>
+              {!data.categories.length && listLink('cats', 'Add a category first · Manage categories')}
             </Field>
             <Field id="aUnit" label="Unit of measure" error={err('aUnit')}>
-              <div className="combo">
-                <input className="fld" type="text" placeholder="Search a unit…" autoComplete="off" spellCheck={false} aria-label="Unit of measure"
-                  {...bind('aUnit')} onFocus={() => setUnitOpen(true)}
-                  onChange={e => { set('aUnit', e.target.value); setUnitOpen(true); }}
-                  onBlur={() => { touch('aUnit'); setTimeout(() => setUnitOpen(false), 120); }}
-                  onKeyDown={e => { if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); } }} />
-                <div className="clist" hidden={!unitOpen}>
-                  {unitHits.length ? unitHits.map(([group, list]) => [
-                    <div key={group} className="ghd">{group}</div>,
-                    ...list.map(u => (
-                      <button key={u} type="button" onMouseDown={e => { e.preventDefault(); set('aUnit', u); touch('aUnit'); setUnitOpen(false); }}>{u}</button>
-                    )),
-                  ]) : <div className="none">No unit found</div>}
+              {g?.unitLocked ? <>
+                <input className="fld" id="aUnit" type="text" value={f.aUnit} disabled aria-label="Unit of measure" />
+                <p className="micro">The unit can’t change once the ingredient is used.</p>
+              </> : (
+                <div className="combo">
+                  <input className="fld" type="text" placeholder="Search a unit…" autoComplete="off" spellCheck={false} aria-label="Unit of measure"
+                    {...bind('aUnit')} onFocus={() => setUnitOpen(true)}
+                    onChange={e => { set('aUnit', e.target.value); setUnitOpen(true); }}
+                    onBlur={() => { touch('aUnit'); setTimeout(() => setUnitOpen(false), 120); }}
+                    onKeyDown={e => { if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); } }} />
+                  <div className="clist" hidden={!unitOpen}>
+                    {unitHits.length ? unitHits.map(([group, list]) => [
+                      <div key={group} className="ghd">{group}</div>,
+                      ...list.map(u => (
+                        <button key={u} type="button" onMouseDown={e => { e.preventDefault(); set('aUnit', u); touch('aUnit'); setUnitOpen(false); }}>{u}</button>
+                      )),
+                    ]) : <div className="none">No unit found</div>}
+                  </div>
                 </div>
-              </div>
+              )}
             </Field>
           </div>
           {!g && (
             <div className="frow">
-              <Field id="aQty" label="Initial quantity" error={err('aQty')}>
+              <Field id="aQty" label="Quantity" error={err('aQty')}>
                 <input className="fld" type="number" min="0" step="0.001" placeholder="0" {...bind('aQty')} />
               </Field>
-              <Field id="aExp" label="Batch expiry date" error={err('aExp')}>
+              <Field id="aExp" label="Batch expiry date (optional)" error={err('aExp')}>
                 <input className="fld" type="date" min={todayIso()} {...bind('aExp')} />
               </Field>
             </div>
           )}
           <div className="frow">
-            <Field id="aMin" label="Minimum level" error={err('aMin')}>
+            <Field id="aMin" label="Minimum stock level" error={err('aMin')}>
               <input className="fld" type="number" min="0" step="0.001" placeholder="0" {...bind('aMin')} />
             </Field>
-            <Field id="aCost" label="Unit cost (RM)" error={err('aCost')}>
+            <Field id="aCost" label="Unit price (RM)" error={err('aCost')}>
               <input className="fld" type="number" min="0" step="0.01" placeholder="0.00" {...bind('aCost')} />
             </Field>
           </div>
@@ -569,14 +600,11 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
               )}
             </Field>
             <Field id="aLoc" label="Storage location" error={err('aLoc')}>
-              <select className="fld" {...bind('aLoc')} onChange={e => { set('aLoc', e.target.value); if (e.target.value === '__new') setTimeout(() => document.getElementById('aLocNew')?.focus(), 0); }}>
-                <option value="" disabled hidden>Select a location</option>
-                {locations.map(l => <option key={l}>{l}</option>)}
-                <option value="__new">Others…</option>
+              <select className="fld" {...bind('aLoc')} disabled={!data.locations.length}>
+                <option value="" disabled hidden>{data.locations.length ? 'Select a location' : 'No locations yet'}</option>
+                {data.locations.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
               </select>
-              <div className="oline" hidden={f.aLoc !== '__new'}>
-                <span>Others:</span><input id="aLocNew" type="text" placeholder="e.g. Chiller 3 · Shelf 1" aria-label="New storage location" value={f.aLocNew} onChange={e => set('aLocNew', e.target.value)} />
-              </div>
+              {!data.locations.length && listLink('locs', 'Add a storage location first · Manage locations')}
             </Field>
           </div>
           <div className="mfoot">
@@ -593,11 +621,13 @@ function IngredientModal({ data, editing, close, saved }: { data: Data; editing:
   );
 }
 
-// ---------- adjust stock: receive a delivery or remove stock ----------
+// ---------- update stock: receive a delivery, record wastage, or record a stock count ----------
 
-function AdjustModal({ g, close, saved }: { g: Ingredient; close: () => void; saved: (msg: string) => void }) {
-  const [mode, setMode] = useState<'in' | 'out'>('in');
-  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: '', adjReason: '', adjOther: '', adjNote: '' });
+type Mode = 'in' | 'out' | 'count';
+
+function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; saved: (msg: string) => void }) {
+  const [mode, setMode] = useState<Mode>('in');
+  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: '', adjReason: '', adjOther: '', adjNote: '', cntQty: '', cntReason: '' });
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
 
@@ -607,83 +637,109 @@ function AdjustModal({ g, close, saved }: { g: Ingredient; close: () => void; sa
     setErrors(({ [id]: _, ...rest }) => rest);
   }
 
-  // switch between receiving and removing
-  function switchMode(m: 'in' | 'out') {
+  // switch between receiving, wastage and a stock count
+  function switchMode(m: Mode) {
     setMode(m);
     setErrors({});
-    setF(p => ({ ...p, adjBatch: '' }));
   }
 
   // the "now → after" preview line
   const v = Number(f.adjQty) || 0;
-  const after = Math.max(0, round3(g.qty + (mode === 'in' ? v : -v)));
+  const after = mode === 'count' ? (f.cntQty.trim() === '' ? g.qty : Math.max(0, round3(Number(f.cntQty) || 0)))
+    : Math.max(0, round3(g.qty + (mode === 'in' ? v : -v)));
+  const diff = round3(after - g.qty);
 
   // check, then save through the API
   async function confirm() {
-    const local = mode === 'in' ? checkReceive(f) : checkRemove(f, g.qty, g.unit, g.batches);
-    if (hasErrors(local)) return setErrors(local);
+    const local = mode === 'in' ? checkReceive(f) : mode === 'out' ? checkRemove(f, g.unit, g.batches) : checkCount(f, g.qty);
+    if (hasErrors(local)) {
+      setErrors(local);
+      return document.getElementById(Object.keys(local)[0])?.focus();
+    }
     setBusy(true);
-    const r = await send('POST', `/${g.id}/${mode === 'in' ? 'receive' : 'remove'}`, f);
+    const path = mode === 'in' ? 'receive' : mode === 'out' ? 'remove' : 'count';
+    const body = mode === 'count' ? { cntQty: f.cntQty, cntReason: f.cntReason } : f;
+    const r = await send('POST', `/${g.id}/${path}`, body);
     setBusy(false);
-    if (!r.ok) return setErrors(r.data.errors ?? { adjQty: r.data.error || 'Something went wrong. Try again.' });
-    saved(mode === 'in'
-      ? `Delivery received · new batch added to ${g.name}`
-      : `${fmtQty(Number(f.adjQty))} ${g.unit} removed${r.data.from ? ' from ' + r.data.from : ''} · ${r.data.reason}`);
+    if (!r.ok) return setErrors(r.data.errors ?? { [mode === 'count' ? 'cntQty' : 'adjQty']: r.data.error || 'Something went wrong. Try again.' });
+    saved(r.data.message);
   }
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAdjT">
       <div className="mh">
-        <div><h2 id="mAdjT">Adjust stock</h2><div className="ms">{g.name} · currently {fmtQty(g.qty)} {g.unit}</div></div>
+        <div><h2 id="mAdjT">Update stock</h2><div className="ms">{g.name} · currently {fmtQty(g.qty)} {g.unit}</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
-        <div className="tabs" role="tablist" aria-label="Adjustment type" style={{ marginBottom: 16 }}>
+        <div className="tabs" role="tablist" aria-label="Stock update type" style={{ marginBottom: 16 }}>
           <button role="tab" aria-selected={mode === 'in'} style={{ flex: 1 }} onClick={() => switchMode('in')}>Receive delivery</button>
-          <button role="tab" aria-selected={mode === 'out'} style={{ flex: 1 }} onClick={() => switchMode('out')}>Remove stock</button>
+          <button role="tab" aria-selected={mode === 'out'} style={{ flex: 1 }} onClick={() => switchMode('out')}>Record wastage</button>
+          <button role="tab" aria-selected={mode === 'count'} style={{ flex: 1 }} onClick={() => switchMode('count')}>Stock count</button>
         </div>
-        <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity removed'} error={errors.adjQty}>
-          <input className="fld num" id="adjQty" type="number" min="0" step="0.001" placeholder="0" value={f.adjQty} onChange={e => set('adjQty', e.target.value)} />
-        </Field>
-        {mode === 'in' && (
-          <Field id="adjExp" label="Expiry date of this batch" error={errors.adjExp}>
-            <input className="fld" id="adjExp" type="date" min={todayIso()} value={f.adjExp} onChange={e => set('adjExp', e.target.value)} />
-          </Field>
-        )}
-        {mode === 'out' && g.batches.length > 0 && (
+
+        {mode === 'out' && (
           <Field id="adjBatch" label="From batch" error={errors.adjBatch} icon>
-            <select className="fld" id="adjBatch" value={f.adjBatch} onChange={e => set('adjBatch', e.target.value)}>
-              <option value="">Select a batch…</option>
-              <option value="fifo">Oldest usable batch first</option>
+            <select className="fld" id="adjBatch" value={f.adjBatch} onChange={e => set('adjBatch', e.target.value)} disabled={!g.batches.length}>
+              <option value="">{g.batches.length ? 'Select a batch…' : 'No batches on hand'}</option>
               {g.batches.map(b => (
                 <option key={b.id} value={b.id}>
-                  {b.code} · {fmtQty(b.qty)} {g.unit} left · expires {fmtDate(b.expires)}{daysUntil(b.expires) < 0 ? ' (expired)' : ''}
+                  {b.id} · {fmtQty(b.qty)} {g.unit} left · {b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}
                 </option>
               ))}
             </select>
           </Field>
         )}
+
+        {mode !== 'count' ? (
+          <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity wasted'} error={errors.adjQty}>
+            <input className="fld num" id="adjQty" type="number" min="0" step="0.001" placeholder="0" value={f.adjQty} onChange={e => set('adjQty', e.target.value)} />
+          </Field>
+        ) : <>
+          <div className="pkv" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
+            <span style={{ color: 'var(--ink3)' }}>System quantity</span><b className="num">{fmtQty(g.qty)} {g.unit}</b>
+          </div>
+          <Field id="cntQty" label="Quantity counted" error={errors.cntQty}>
+            <input className="fld num" id="cntQty" type="number" min="0" step="0.001" placeholder="0" value={f.cntQty} onChange={e => set('cntQty', e.target.value)} />
+          </Field>
+        </>}
+
+        {mode === 'in' && (
+          <Field id="adjExp" label="Expiry date of this batch (optional)" error={errors.adjExp}>
+            <input className="fld" id="adjExp" type="date" min={todayIso()} value={f.adjExp} onChange={e => set('adjExp', e.target.value)} />
+          </Field>
+        )}
         {mode === 'out' && (
-          <Field id="adjReason" label="Reason" error={errors.adjReason}>
+          <Field id="adjReason" label="Reason" error={errors.adjReason || errors.adjOther}>
             <select className="fld" id="adjReason" value={f.adjReason}
-              onChange={e => { set('adjReason', e.target.value); if (e.target.value === 'Other') setTimeout(() => document.getElementById('adjOther')?.focus(), 0); }}>
+              onChange={e => { set('adjReason', e.target.value); if (e.target.value === 'Others') setTimeout(() => document.getElementById('adjOther')?.focus(), 0); }}>
               <option value="">Select a reason…</option>
               {removeReasons.map(r => <option key={r}>{r}</option>)}
             </select>
-            <div className="oline" hidden={f.adjReason !== 'Other'}>
-              <span>Others:</span><input id="adjOther" type="text" maxLength={255} aria-label="Other reason" value={f.adjOther} onChange={e => set('adjOther', e.target.value)} />
+            <div className="oline" hidden={f.adjReason !== 'Others'}>
+              <span>Describe:</span><input id="adjOther" type="text" maxLength={255} aria-label="Describe the reason" value={f.adjOther} onChange={e => set('adjOther', e.target.value)} />
             </div>
           </Field>
         )}
-        <div className="f"><label htmlFor="adjNote">Note <span style={{ fontWeight: 600, color: 'var(--ink3)' }}>(optional)</span></label>
-          <input className="fld" id="adjNote" type="text" maxLength={255} placeholder="e.g. morning delivery, invoice #1042" value={f.adjNote} onChange={e => set('adjNote', e.target.value)} />
+        {mode === 'count' ? (
+          <Field id="cntReason" label="Reason" error={errors.cntReason}>
+            <input className="fld" id="cntReason" type="text" maxLength={255} placeholder="e.g. weekly stock take, found an extra bag" value={f.cntReason} onChange={e => set('cntReason', e.target.value)} />
+          </Field>
+        ) : (
+          <div className="f"><label htmlFor="adjNote">Note <span style={{ fontWeight: 600, color: 'var(--ink3)' }}>(optional)</span></label>
+            <input className="fld" id="adjNote" type="text" maxLength={255} placeholder={mode === 'in' ? 'e.g. morning delivery, invoice #1042' : 'e.g. found at the back of the chiller'} value={f.adjNote} onChange={e => set('adjNote', e.target.value)} />
+          </div>
+        )}
+
+        <div className="adjprev">
+          {fmtQty(g.qty)} {g.unit} now → <b>{fmtQty(after)} {g.unit}</b> after
+          {mode === 'count' && diff !== 0 && <> · {diff > 0 ? '+' : '−'}{fmtQty(Math.abs(diff))} {g.unit} as a count correction</>}
         </div>
-        <div className="adjprev">{fmtQty(g.qty)} {g.unit} now → <b>{fmtQty(after)} {g.unit}</b> after</div>
-        <p className="micro">This change will be saved in the activity history.</p>
+        <p className="micro">Saved as a stock movement · movements can’t be edited afterwards.</p>
         <div className="mfoot">
           <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
           <button type="button" className="btn btn-dark" disabled={busy} onClick={confirm}>
-            {busy ? <><span className="spinner" aria-hidden="true" />Saving…</> : 'Confirm'}
+            {busy ? <><span className="spinner" aria-hidden="true" />Saving…</> : mode === 'in' ? 'Receive' : mode === 'out' ? 'Record wastage' : 'Save count'}
           </button>
         </div>
       </div>
@@ -693,35 +749,37 @@ function AdjustModal({ g, close, saved }: { g: Ingredient; close: () => void; sa
 
 // ---------- ingredient detail slide-over ----------
 
-// a Stock_Movement: R restock, D deduction by an order, M removal, T return (amended / voided order)
-type Movement = { type: MovementType; qty: number; reason: string | null; note: string | null; orderNo: string | null; at: string; who: string };
+// a Stock_Movement: Restock (delivery, or a count that found more), Deduction (an order), Removal (wastage, or a
+// count that found less), Return (an edited or voided order put stock back)
+type Movement = { id: string; type: MovementType; qty: number; reason: string | null; note: string | null; orderNo: string | null; at: string; batch: string; who: string };
 
-function DetailPanel({ g, open, close, edit, adjust, toast }:
-  { g: Ingredient; open: boolean; close: () => void; edit: () => void; adjust: () => void; toast: Toast }) {
+function DetailPanel({ g, open, close, edit, adjust, boss }:
+  { g: Ingredient; open: boolean; close: () => void; edit: () => void; adjust: () => void; boss: boolean }) {
   const [tab, setTab] = useState('overview');
-  const [activity, setActivity] = useState<Movement[] | null>(null);
-  const st = ST[statusOf(g)];
+  const [history, setHistory] = useState<Movement[] | null>(null);
+  const s = statusOf(g), [expText] = expiryCell(g);
   const uf = useFirstId(g);
 
-  // load this ingredient's stock activity whenever the panel shows a different ingredient
+  // load this ingredient's stock movements whenever the panel shows a different ingredient (or its stock changed)
+  useEffect(() => { setTab('overview'); }, [g.id]);
   useEffect(() => {
-    setTab('overview');
-    setActivity(null);
-    send('GET', `/${g.id}/activity`).then(r => setActivity(r.ok ? r.data.activity : []));
-  }, [g.id]);
+    setHistory(null);
+    send('GET', `/${g.id}/history`).then(r => setHistory(r.ok ? r.data.history : []));
+  }, [g.id, g.qty]);
 
   return (
     <aside className={'sopanel' + (open ? ' open' : '')} role="dialog" aria-modal="true" aria-labelledby="soName">
       <div className="sohead">
         <div style={{ minWidth: 0 }}>
           <h2 id="soName">{g.name}</h2>
-          <div className="sosub"><span>{g.category}</span><span className="greycode">{g.sku}</span><span className={'badge ' + st[1]}><i></i>{st[0]}</span></div>
+          <div className="sosub"><span>{g.category}</span><span className="greycode">{g.id}</span>
+            {g.archived ? <span className="badge out"><i></i>Archived</span> : <span className={'badge ' + ST[s][1]}><i></i>{ST[s][0]}</span>}</div>
         </div>
         <button className="x" aria-label="Close" onClick={close}><Icon d={P.x} size={13} w={1.6} /></button>
       </div>
       <div className="sotabbar">
         <div className="tabs" role="tablist" aria-label="Ingredient detail sections">
-          {[['overview', 'Overview'], ['batches', 'Batches'], ['used', 'Used in'], ['activity', 'Activity']].map(([key, label]) => (
+          {[['overview', 'Overview'], ['batches', 'Batches'], ['history', 'Movement history']].map(([key, label]) => (
             <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{label}</button>
           ))}
         </div>
@@ -730,16 +788,19 @@ function DetailPanel({ g, open, close, edit, adjust, toast }:
         {tab === 'overview' && (
           <div className="sotab on">
             <div className="psec"><div className="pt">Item</div>
+              <div className="pkv"><span>Category</span><b>{g.category}</b></div>
               <div className="pkv"><span>Unit</span><b>{UNIT_NAMES[g.unit] ?? g.unit}</b></div>
               <div className="pkv"><span>Stored in</span><b>{g.location}</b></div>
+              <div className="pkv"><span>Used in</span><b>{g.activeItems ? `${g.activeItems} active menu item${g.activeItems === 1 ? '' : 's'}` : 'No active recipe'}</b></div>
             </div>
             <div className="psec"><div className="pt">Stock</div>
               <div className="pkv"><span>Current stock</span><b className="num">{fmtQty(g.qty)} {g.unit}</b></div>
-              <div className="pkv"><span>Minimum level</span><b className="num">{fmtQty(g.min)} {g.unit}</b></div>
+              <div className="pkv"><span>Minimum stock level</span><b className="num">{fmtQty(g.min)} {g.unit}</b></div>
+              <div className="pkv"><span>Expiry status</span><b>{expText}</b></div>
             </div>
             <div className="psec"><div className="pt">Supplier</div>
               <div className="pkv"><span>Name</span><b>{g.supplier}</b></div>
-              <div className="pkv"><span>Price per unit</span><b className="num">RM {g.cost.toFixed(2)} per {g.unit}</b></div>
+              <div className="pkv"><span>Unit price</span><b className="num">RM {g.cost.toFixed(2)} per {g.unit}</b></div>
             </div>
           </div>
         )}
@@ -752,61 +813,55 @@ function DetailPanel({ g, open, close, edit, adjust, toast }:
                 return (
                   <div className="pbrow" key={b.id}>
                     <span className="bb num">{fmtQty(b.qty)} {g.unit}</span>
-                    <span className="bd">{b.code} · received {fmtDate(b.received)} · expires {fmtDate(b.expires)}{b.id === uf && <span className="ufirst">Use first</span>}</span>
+                    <span className="bd">{b.id} · received {fmtDate(b.received)} · {b.expires ? `expires ${fmtDate(b.expires)}` : 'no expiry'}{b.poId ? ` · ${b.poId}` : ''}{b.id === uf && <span className="ufirst">Use first</span>}</span>
                     <span className={'bchip ' + cls}>{chip}</span>
                   </div>
                 );
               })}
-              <div className="fifonote">The oldest usable batch is always used first, so nothing expires at the back of the shelf.</div>
+              <div className="fifonote">Orders use the batch that expires first · expired batches are skipped.</div>
             </> : <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>No batches on hand. Receiving a delivery will create one.</div>}
             {g.done.length > 0 && <>
               <div className="pt" style={{ marginTop: 16 }}>Finished batches</div>
               {g.done.map(b => (
                 <div className="pbrow" key={b.id} style={{ opacity: 0.7 }}>
-                  <span className="bd">{b.code} · used up {fmtDate(b.usedUp!)}</span>
+                  <span className="bd">{b.id} · {fmtQty(b.received_qty)} {g.unit} received {fmtDate(b.received)}{b.usedUp ? ` · used up ${fmtDate(b.usedUp)}` : ''}</span>
                   <span className="bchip" style={{ background: 'var(--chip)', color: 'var(--ink3)' }}>Used up</span>
                 </div>
               ))}
-              <div className="fifonote">Every use is also recorded in the Activity tab.</div>
             </>}
           </div></div>
         )}
-        {tab === 'used' && (
-          <div className="sotab on"><div className="psec" style={{ borderBottom: 'none' }}>
-            <div className="pt">Dishes that use this</div>
-            <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>No recipes use this ingredient yet.</div>
-          </div></div>
-        )}
-        {tab === 'activity' && (
+        {tab === 'history' && (
           <div className="sotab on"><div className="psec" style={{ borderBottom: 'none' }}>
             <div className="pt">Latest first</div>
-            {activity && !activity.length && <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>No activity yet.</div>}
-            {activity?.map((m, i) => {
-              // received / put back = arrow up; used by an order = arrow down; wastage = bin; other removals = pencil
+            {!history && <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>Loading…</div>}
+            {history && !history.length && <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>No stock movements yet.</div>}
+            {history?.map(m => {
+              // in = arrow up; used by an order = arrow down; wastage = bin; a stock count = pencil
               const qty = `${fmtQty(Math.abs(m.qty))} ${g.unit}`;
-              const wasted = WASTE_REASONS.includes(m.reason ?? '');
-              const [cls, icon, text] = m.type === 'Restock'
-                ? ['rec', 'M8 13V3M4 7l4-4 4 4', `Received ${qty}${m.note ? ' · ' + m.note : ''}`]
-                : m.type === 'Deduction' ? ['ded', 'M8 3v10M4 9l4 4 4-4', `Order ${m.orderNo} used ${qty}`]
-                : m.type === 'Return' ? ['rec', 'M8 13V3M4 7l4-4 4 4', `${m.orderNo} changed · ${qty} put back`]
-                : wasted ? ['was', P.trash, `Recorded ${qty} as ${m.reason}`]
-                : ['adj', P.pencil, `Removed ${qty} · ${m.reason}`];
+              const counted = m.reason === COUNT_CORRECTION;
+              const [cls, icon, text] = counted
+                ? ['adj', P.pencil, `Stock count · ${m.type === 'Restock' ? '+' : '−'}${qty}`]
+                : m.type === 'Restock' ? ['rec', 'M8 13V3M4 7l4-4 4 4', `Received ${qty}`]
+                : m.type === 'Deduction' ? ['ded', 'M8 3v10M4 9l4 4 4-4', `${m.orderNo ?? 'An order'} used ${qty}`]
+                : m.type === 'Return' ? ['rec', 'M8 13V3M4 7l4-4 4 4', `${m.orderNo ?? 'An order'} changed · ${qty} put back`]
+                : ['was', P.trash, `Wasted ${qty} · ${m.reason}`];
               return (
-                <div className="aline" key={i}>
+                <div className="aline" key={m.id}>
                   <span className={'aic ' + cls}><Icon d={icon} size={12} w={cls === 'rec' ? 1.5 : 1.3} /></span>
-                  <div><div className="pat">{text}</div><div className="pam">{firstName(m.who)} · {when(m.at)}</div></div>
+                  <div>
+                    <div className="pat">{text}{m.note ? ` · ${m.note}` : ''}</div>
+                    <div className="pam">{m.who === 'System' ? 'System' : firstName(m.who)} · {when(m.at)} · {m.batch}</div>
+                  </div>
                 </div>
               );
             })}
-            {!!activity?.length && (
-              <button type="button" className="viewall" onClick={() => toast('Showing the latest 8 here. The full history lives in Reports.', 'nt')}>View all</button>
-            )}
           </div></div>
         )}
       </div>
       <div className="sofoot">
-        <button className="btn btn-ghost" onClick={edit}>Edit</button>
-        <button className="btn btn-dark" onClick={adjust} hidden={g.archived}>Adjust +/−</button>
+        {boss && <button className="btn btn-ghost" onClick={edit}>Edit</button>}
+        <button className="btn btn-dark" onClick={adjust} hidden={g.archived}>Update stock</button>
       </div>
     </aside>
   );

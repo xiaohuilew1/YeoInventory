@@ -1,93 +1,126 @@
 import { Router } from 'express';
-import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, MAX_QTY } from './db';
+import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, MAX_QTY, type Person } from './db';
 import { readForm, hasErrors, Form } from '../shared/validate';
-import { checkIngredient, checkReceive, checkRemove, removalReason, locationChoices, fmtQty } from '../shared/ingredients';
-import { INGREDIENT_CATEGORIES } from '../shared/codes';
-import { categoryRoutes, categoryList } from './common';
+import { checkIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
+import { listRoutes, listItems, type ListOptions } from './common';
 import { auditRoute } from './audit';
-import { receiveBatch, openBatches, takeStock } from './stock';
+import { receiveBatch, takeStock, countStock, allBatches } from './stock';
 import { checkLow } from './notify';
+import { draftForLow } from './drafts';
+import { only, MANAGERS } from './roles';
 
-// every route here runs after the sign-in check, so res.locals.user is the signed-in user
+// every route here runs after the sign-in check, so res.locals.user is the signed-in user.
+// Everyone records deliveries, wastage and stock counts; the business owner and administrators manage the register.
 const router = Router();
-const CATEGORIES = {
-  table: 'Ingredient' as const, idColumn: 'Ingredient_ID', nameColumn: 'Ingredient_Name', system: INGREDIENT_CATEGORIES,
-  plural: (n: number) => (n === 1 ? 'ingredient' : 'ingredients'), idPattern: ID.ingredient,
-};
+const manage = only(...MANAGERS);
 
-// load one ingredient of this shop (null when it doesn't exist)
+const CATEGORIES: ListOptions = {
+  type: 'Ingredient', table: 'Ingredient', idColumn: 'Ingredient_ID', column: 'Category', noun: 'category', path: '/categories',
+  plural: n => (n === 1 ? 'ingredient' : 'ingredients'), idPattern: ID.ingredient,
+};
+const LOCATIONS: ListOptions = { ...CATEGORIES, type: 'Location', column: 'Storage_Location', noun: 'location', path: '/locations' };
+
+// load one ingredient of this company (null when it doesn't exist)
 async function findIngredient(companyId: string, id: unknown) {
   const [[row]] = await db.query<any[]>('SELECT * FROM Ingredient WHERE Ingredient_ID = ? AND Business_Owner_ID = ?', [idOf(id, ID.ingredient), companyId]);
   return row ?? null;
 }
 
-// the lists the add / edit check needs: other names, categories, suppliers, locations
-async function formContext(companyId: string, editingId: string) {
+// what an ingredient is used by: batches, recipe lines, purchase order lines, active menu items, and the stock
+// movements that aren't deliveries (wastage, counts, orders)
+async function usage(ingredientId: string) {
+  const [[u]] = await db.query<any[]>(
+    `SELECT (SELECT COUNT(*) FROM Batch WHERE Ingredient_ID = ?) AS batches,
+            (SELECT COUNT(*) FROM Recipe_Line WHERE Ingredient_ID = ?) AS recipes,
+            (SELECT COUNT(*) FROM Recipe_Line r JOIN Menu_Item m ON m.Menu_Item_ID = r.Menu_Item_ID
+              WHERE r.Ingredient_ID = ? AND m.Status = 'Active') AS activeItems,
+            (SELECT COUNT(*) FROM Purchase_Order_Line WHERE Ingredient_ID = ?) AS pos,
+            (SELECT COUNT(*) FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID
+              WHERE b.Ingredient_ID = ? AND m.Movement_Type <> 'Restock') AS used`, Array(5).fill(ingredientId));
+  return { batches: Number(u.batches), recipes: Number(u.recipes), activeItems: Number(u.activeItems), pos: Number(u.pos), used: Number(u.used) };
+}
+
+// the lists the add / edit check needs: other names, categories, suppliers, locations, and whether the unit is fixed
+async function formContext(companyId: string, editing?: { id: string; unit: string }) {
   const [names] = await db.query<any[]>(
-    'SELECT LOWER(Ingredient_Name) AS n FROM Ingredient WHERE Business_Owner_ID = ? AND Ingredient_ID <> ?', [companyId, editingId]);
+    'SELECT LOWER(Ingredient_Name) AS n FROM Ingredient WHERE Business_Owner_ID = ? AND Ingredient_ID <> ?', [companyId, editing?.id ?? '']);
   const [suppliers] = await db.query<any[]>("SELECT Supplier_ID AS id FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active'", [companyId]);
-  const [locations] = await db.query<any[]>('SELECT DISTINCT Storage_Location AS l FROM Ingredient WHERE Business_Owner_ID = ?', [companyId]);
+  const u = editing ? await usage(editing.id) : null;
   return {
-    editing: editingId !== '',
+    editing: !!editing,
     names: names.map(r => r.n),
-    categories: (await categoryList(CATEGORIES, companyId)).map(c => c.name),
+    categories: (await listItems(CATEGORIES, companyId)).map(c => c.name),
     supplierIds: suppliers.map(r => r.id),
-    locations: locationChoices(locations.map(r => r.l)),
+    locations: (await listItems(LOCATIONS, companyId)).map(c => c.name),
+    unitLocked: !!u && (u.batches > 0 || u.recipes > 0 || u.pos > 0),
+    unit: editing?.unit,
   };
 }
 
 // the Ingredient columns a form fills in (quantities keep 3 decimals, money 2; a supplier is always chosen)
 const columnsOf = (f: Form) => ({
   Ingredient_Name: f.aName.trim(),
-  Category: (f.aCat === '__new' ? f.aCatNew : f.aCat).trim(),
+  Category: f.aCat.trim(),
   Unit: f.aUnit.trim(),
   Minimum_Stock_Level: r3(Number(f.aMin)),
   Unit_Price: r2(Number(f.aCost)),
-  Storage_Location: (f.aLoc === '__new' ? f.aLocNew : f.aLoc).trim(),
+  Storage_Location: f.aLoc.trim(),
   Supplier_ID: f.aSup.trim(),
 });
 
 // ---------- the register ----------
 
-// everything the page shows: ingredients with their batches, categories, locations, suppliers
+// everything the page shows: ingredients with their batches and expiry, the company's lists, the active suppliers
 router.get('/', async (req, res) => {
   const companyId = res.locals.user.company_id;
   const [ingredients] = await db.query<any[]>(
-    `SELECT i.Ingredient_ID AS id, i.Ingredient_ID AS sku, i.Ingredient_Name AS name, i.Unit AS unit, i.Quantity AS qty,
-            i.Minimum_Stock_Level AS min, i.Unit_Price AS cost, i.Storage_Location AS location,
-            i.Category AS categoryId, i.Category AS category, i.Supplier_ID AS supplierId, s.Supplier_Name AS supplier,
-            i.Status = 'Archived' AS archived
+    `SELECT i.Ingredient_ID AS id, i.Ingredient_Name AS name, i.Unit AS unit, i.Quantity AS qty,
+            i.Minimum_Stock_Level AS min, i.Unit_Price AS cost, i.Storage_Location AS location, i.Category AS category,
+            i.Supplier_ID AS supplierId, s.Supplier_Name AS supplier, i.Status = 'Archived' AS archived,
+            EXISTS (SELECT 1 FROM Batch b WHERE b.Ingredient_ID = i.Ingredient_ID)
+              OR EXISTS (SELECT 1 FROM Recipe_Line r WHERE r.Ingredient_ID = i.Ingredient_ID)
+              OR EXISTS (SELECT 1 FROM Purchase_Order_Line l WHERE l.Ingredient_ID = i.Ingredient_ID) AS unitLocked,
+            NOT EXISTS (SELECT 1 FROM Recipe_Line r WHERE r.Ingredient_ID = i.Ingredient_ID)
+              AND NOT EXISTS (SELECT 1 FROM Purchase_Order_Line l WHERE l.Ingredient_ID = i.Ingredient_ID)
+              AND NOT EXISTS (SELECT 1 FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID
+                              WHERE b.Ingredient_ID = i.Ingredient_ID AND m.Movement_Type <> 'Restock') AS canDelete,
+            (SELECT COUNT(*) FROM Recipe_Line r JOIN Menu_Item m ON m.Menu_Item_ID = r.Menu_Item_ID
+              WHERE r.Ingredient_ID = i.Ingredient_ID AND m.Status = 'Active') AS activeItems
      FROM Ingredient i JOIN Supplier s ON s.Supplier_ID = i.Supplier_ID
      WHERE i.Business_Owner_ID = ? ORDER BY i.Ingredient_Name`, [companyId]);
   // a used-up batch shows the day its last stock went out
   const [batches] = await db.query<any[]>(
-    `SELECT b.Batch_ID AS id, b.Batch_ID AS code, b.Ingredient_ID AS ingredientId, b.Received_Date AS received,
-            b.Expiry_Date AS expires, b.Quantity_Remaining AS qty,
+    `SELECT b.Batch_ID AS id, b.Ingredient_ID AS ingredientId, b.Received_Date AS received, b.Expiry_Date AS expires,
+            b.Quantity_Received AS received_qty, b.Quantity_Remaining AS qty, b.PO_ID AS poId,
             IF(b.Quantity_Remaining = 0, (SELECT MAX(m.Movement_Date) FROM Stock_Movement m WHERE m.Batch_ID = b.Batch_ID), NULL) AS usedUp
      FROM Batch b JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID
-     WHERE i.Business_Owner_ID = ? ORDER BY b.Expiry_Date, b.Batch_ID`, [companyId]);
+     WHERE i.Business_Owner_ID = ? ORDER BY b.Expiry_Date IS NULL, b.Expiry_Date, b.Received_Date, b.Batch_ID`, [companyId]);
   const [suppliers] = await db.query<any[]>(
     "SELECT Supplier_ID AS id, Supplier_Name AS name FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Supplier_Name", [companyId]);
 
-  // give each ingredient its open batches and its last 5 used-up ones
+  // give each ingredient its open batches (the one that expires first sets the expiry status) and its last 5 used-up ones
   for (const g of ingredients) {
     const mine = batches.filter(b => b.ingredientId === g.id);
     g.archived = !!g.archived;
+    g.unitLocked = !!g.unitLocked;
+    g.canDelete = !!g.canDelete;
+    g.activeItems = Number(g.activeItems);
     g.batches = mine.filter(b => b.qty > 0);
+    g.expiry = g.batches.find((b: any) => b.expires)?.expires ?? null;
     g.done = mine.filter(b => b.qty <= 0).sort((a, b) => ((a.usedUp ?? '') < (b.usedUp ?? '') ? 1 : -1)).slice(0, 5);
   }
   res.json({
     ingredients, suppliers,
-    categories: await categoryList(CATEGORIES, companyId),
-    locations: locationChoices(ingredients.map(g => g.location)),
+    categories: await listItems(CATEGORIES, companyId),
+    locations: await listItems(LOCATIONS, companyId),
   });
 });
 
-// add an ingredient with its first batch
-router.post('/', async (req, res) => {
-  const user = res.locals.user;
+// register an ingredient; a quantity above 0 comes in as its first batch
+router.post('/', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const f = readForm(req.body);
-  const errors = checkIngredient(f, await formContext(user.company_id, ''));
+  const errors = checkIngredient(f, await formContext(user.company_id));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
   const id = await transaction(async conn => {
@@ -95,19 +128,25 @@ router.post('/', async (req, res) => {
     const row = { Ingredient_ID: await nextId(conn, 'Ingredient', 'Ingredient_ID', 'I', 4), ...columnsOf(f), Quantity: 0, Status: 'Active', Business_Owner_ID: user.company_id };
     await conn.query('INSERT INTO Ingredient SET ?', [row]);
     await logAudit(conn, user, 'Create', 'Ingredient', row.Ingredient_ID, null, row);
-    await receiveBatch(conn, user, { ingredientId: row.Ingredient_ID, qty: Number(f.aQty), expiry: f.aExp.trim(), note: 'first batch' });
+    if (Number(f.aQty) > 0) {
+      await receiveBatch(conn, user, { ingredientId: row.Ingredient_ID, qty: Number(f.aQty), expiry: f.aExp?.trim() || null, note: 'First batch' });
+    } else {
+      // nothing in stock yet: it is already low, so it gets an alert and goes on a draft purchase order
+      await checkLow(conn, row.Ingredient_ID);
+      await draftForLow(conn, row.Ingredient_ID);
+    }
     return row.Ingredient_ID;
   });
-  res.json({ id });
+  res.json({ id, message: 'Ingredient added to the register' });
 });
 
-// edit an ingredient's details (stock changes go through receive / remove)
-router.put('/:id', async (req, res) => {
-  const user = res.locals.user;
+// edit an ingredient's details (stock changes go through receive, wastage and stock count)
+router.put('/:id', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const old = await findIngredient(user.company_id, req.params.id);
   if (!old) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   const f = readForm(req.body);
-  const errors = checkIngredient(f, await formContext(user.company_id, old.Ingredient_ID));
+  const errors = checkIngredient(f, await formContext(user.company_id, { id: old.Ingredient_ID, unit: old.Unit }));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
   await transaction(async conn => {
@@ -115,115 +154,138 @@ router.put('/:id', async (req, res) => {
     await conn.query('UPDATE Ingredient SET ? WHERE Ingredient_ID = ?', [next, old.Ingredient_ID]);
     const diff = changes(old, next);
     if (diff) await logAudit(conn, user, 'Update', 'Ingredient', old.Ingredient_ID, diff.old, diff.new);
+    // a new minimum or supplier can make it low, or put it on another supplier's draft
     await checkLow(conn, old.Ingredient_ID);
+    await draftForLow(conn, old.Ingredient_ID);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: 'Ingredient updated' });
 });
 
-// archive (Status "Archived": hidden from the register) or restore (Status "Active") an ingredient
-async function setArchived(user: any, id: string, archive: boolean) {
-  const g = await findIngredient(user.company_id, id);
-  if (!g) return false;
-  const status = archive ? 'Archived' : 'Active';
+// archive (Status "Archived": hidden from the register and from recipes) or restore (Status "Active").
+// Archiving waits until nothing is left in stock and no active menu item's recipe uses it.
+router.post('/:id/:action', manage, async (req, res, next) => {
+  const { action } = req.params;
+  if (action !== 'archive' && action !== 'restore') return next();
+  const user: Person = res.locals.user;
+  const g = await findIngredient(user.company_id, req.params.id);
+  if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
+  if (action === 'archive') {
+    const u = await usage(g.Ingredient_ID);
+    if (Number(g.Quantity) > 0) return res.status(400).json({ error: `${g.Ingredient_Name} still has ${fmtQty(g.Quantity)} ${g.Unit} in stock · use it up or record it as wastage first` });
+    if (u.activeItems) return res.status(400).json({ error: `${g.Ingredient_Name} is in the recipe of ${u.activeItems} active menu ${u.activeItems === 1 ? 'item' : 'items'} · remove it from ${u.activeItems === 1 ? 'that recipe' : 'those recipes'} first` });
+  }
+  const status = action === 'archive' ? 'Archived' : 'Active';
   await transaction(async conn => {
     await conn.query('UPDATE Ingredient SET Status = ? WHERE Ingredient_ID = ?', [status, g.Ingredient_ID]);
     if (g.Status !== status) await logAudit(conn, user, 'Update', 'Ingredient', g.Ingredient_ID, { Status: g.Status }, { Status: status });
+    if (status === 'Active') { await checkLow(conn, g.Ingredient_ID); await draftForLow(conn, g.Ingredient_ID); }
   });
-  return true;
-}
-router.post('/:id/archive', async (req, res) => {
-  const ok = await setArchived(res.locals.user, req.params.id, true);
-  res.status(ok ? 200 : 404).json(ok ? { ok } : { error: 'That ingredient no longer exists.' });
-});
-router.post('/:id/restore', async (req, res) => {
-  const ok = await setArchived(res.locals.user, req.params.id, false);
-  res.status(ok ? 200 : 404).json(ok ? { ok } : { error: 'That ingredient no longer exists.' });
+  res.json({ ok: true, message: action === 'archive'
+    ? `${g.Ingredient_Name} moved to Archived. Find it under the Archived filter.`
+    : `${g.Ingredient_Name} restored to the register` });
 });
 
-// delete an ingredient with its batches and stock moves; one that a recipe, a purchase order or an
-// order still points to is kept (archive it instead)
-router.delete('/:id', async (req, res) => {
-  const user = res.locals.user;
+// remove an ingredient that was never used: no recipe, no purchase order, no stock out of it (only deliveries in).
+// Anything else is archived instead, so its history stays.
+router.delete('/:id', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
-  const [[used]] = await db.query<any[]>(
-    `SELECT (SELECT COUNT(*) FROM Recipe_Line WHERE Ingredient_ID = ?) AS recipes,
-            (SELECT COUNT(*) FROM Purchase_Order_Line WHERE Ingredient_ID = ?) AS pos,
-            (SELECT COUNT(*) FROM Stock_Movement WHERE Ingredient_ID = ? AND Order_ID IS NOT NULL) AS orders`,
-    [g.Ingredient_ID, g.Ingredient_ID, g.Ingredient_ID]);
-  if (used.recipes) return res.status(400).json({ error: `${g.Ingredient_Name} is in a menu item’s recipe · remove it there first, or archive it` });
-  if (used.pos || used.orders) return res.status(400).json({ error: `${g.Ingredient_Name} is on past orders or purchase orders · archive it instead` });
+  const u = await usage(g.Ingredient_ID);
+  if (u.recipes) return res.status(400).json({ error: `${g.Ingredient_Name} is in a menu item’s recipe · remove it there first, or archive it` });
+  if (u.pos || u.used) return res.status(400).json({ error: `${g.Ingredient_Name} is on past orders or purchase orders · archive it instead` });
 
   await transaction(async conn => {
-    // each row is logged while it still exists, then removed
-    const [moves] = await conn.query<any[]>('SELECT * FROM Stock_Movement WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
-    for (const m of moves) await logAudit(conn, user, 'Delete', 'Stock_Movement', m.Movement_ID, m, null);
-    const [batches] = await conn.query<any[]>('SELECT * FROM Batch WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
+    // its deliveries go with it; each batch is logged while it still exists, then removed
+    const [batches] = await conn.query<any[]>('SELECT * FROM Batch WHERE Ingredient_ID = ? FOR UPDATE', [g.Ingredient_ID]);
+    if (batches.length) await conn.query('DELETE FROM Stock_Movement WHERE Batch_ID IN (?)', [batches.map(b => b.Batch_ID)]);
     for (const b of batches) await logAudit(conn, user, 'Delete', 'Batch', b.Batch_ID, b, null);
-    await logAudit(conn, user, 'Delete', 'Ingredient', g.Ingredient_ID, g, null);
-    await conn.query('DELETE FROM Stock_Movement WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
     await conn.query('DELETE FROM Batch WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
+    await logAudit(conn, user, 'Delete', 'Ingredient', g.Ingredient_ID, g, null);
     await conn.query('DELETE FROM Ingredient WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: `${g.Ingredient_Name} removed from the register` });
 });
 
-// ---------- stock ----------
+// ---------- daily work (every role) ----------
 
-// receive a delivery: a new batch with its own expiry date (a Restock movement)
+// receive a delivery: a new batch with its own expiry date (or none), a Restock movement
 router.post('/:id/receive', async (req, res) => {
-  const user = res.locals.user;
+  const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
+  if (g.Status === 'Archived') return res.status(400).json({ error: `${g.Ingredient_Name} is archived · restore it first` });
   const f = readForm(req.body);
   const errors = checkReceive(f);
   // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
-  if (!errors.adjQty && r3(g.Quantity + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
+  if (!errors.adjQty && r3(Number(g.Quantity) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
   if (hasErrors(errors)) return res.status(400).json({ errors });
-  await transaction(conn => receiveBatch(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp.trim(), note: f.adjNote?.trim() }));
-  res.json({ ok: true });
+  const batch = await transaction(conn => receiveBatch(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp?.trim() || null, note: f.adjNote?.trim() }));
+  res.json({ ok: true, batch, message: `Delivery received · new batch added to ${g.Ingredient_Name}` });
 });
 
-// remove stock (spoiled, spilled, count correction...) from one batch, or oldest usable batch first (Removal movements)
+// record wastage: a quantity out of one batch, with a reason (a Removal movement)
 router.post('/:id/remove', async (req, res) => {
-  const user = res.locals.user;
+  const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   const f = readForm(req.body);
 
   const result = await transaction(async conn => {
-    // lock the open batches so two people can't remove the same stock at once
-    const batches = await openBatches(conn, g.Ingredient_ID);
-    const stock = r3(batches.reduce((sum, b) => sum + b.qty, 0));
-    const errors = checkRemove(f, stock, g.Unit, batches);
+    // lock the batches so two people can't remove the same stock at once
+    const batches = await allBatches(conn, g.Ingredient_ID);
+    const errors = checkRemove(f, g.Unit, batches);
     if (hasErrors(errors)) return { errors };
-
-    // take the quantity out of the chosen batch, or batch by batch in order (never more than is left)
-    const chosen = f.adjBatch === 'fifo' ? batches : batches.filter(b => b.id === f.adjBatch);
+    const chosen = batches.filter(b => b.id === f.adjBatch);
     const reason = removalReason(f);
     await takeStock(conn, user, { type: 'Removal', ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), batches: chosen, reason, note: f.adjNote?.trim() });
-    return { reason, from: f.adjBatch === 'fifo' ? '' : chosen[0]?.id ?? '', message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed` };
+    return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from ${chosen[0].id} · ${reason}` };
   });
   if ('errors' in result) return res.status(400).json(result);
   res.json(result);
 });
 
-// the latest 8 stock movements of one ingredient (the Activity tab)
-router.get('/:id/activity', async (req, res) => {
-  const user = res.locals.user;
+// record a stock count: the system works out the difference and corrects it (see countStock)
+router.post('/:id/count', async (req, res) => {
+  const user: Person = res.locals.user;
+  const g = await findIngredient(user.company_id, req.params.id);
+  if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
+  if (g.Status === 'Archived') return res.status(400).json({ error: `${g.Ingredient_Name} is archived · restore it first` });
+  const f = readForm(req.body);
+  const result = await transaction(async conn => {
+    const [[now]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ? FOR UPDATE', [g.Ingredient_ID]);
+    const errors = checkCount(f, Number(now.Quantity));
+    if (hasErrors(errors)) return { errors };
+    const diff = await countStock(conn, user, g.Ingredient_ID, r3(Number(f.cntQty)), f.cntReason.trim());
+    return { ok: true, message: `Stock count saved · ${fmtQty(Math.abs(diff))} ${g.Unit} ${diff > 0 ? 'added' : 'removed'} as a count correction` };
+  });
+  if ('errors' in result) return res.status(400).json(result);
+  res.json(result);
+});
+
+// the stock movement history of one ingredient, newest first (deliveries, wastage, counts and orders)
+router.get('/:id/history', async (req, res) => {
+  const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   const [rows] = await db.query<any[]>(
-    `SELECT m.Movement_Type AS type, m.Quantity AS qty, m.Reason AS reason, m.Note AS note, m.Movement_Date AS at,
-            (SELECT Order_No FROM \`Order\` o WHERE o.Order_ID = m.Order_ID) AS orderNo, ${whoSql('m')} AS who
-     FROM Stock_Movement m WHERE m.Ingredient_ID = ? ORDER BY m.Movement_ID DESC LIMIT 8`, [g.Ingredient_ID]);
-  res.json({ activity: rows });
+    `SELECT m.Movement_ID AS id, m.Movement_Type AS type, m.Quantity AS qty, m.Reason AS reason, m.Note AS note,
+            m.Movement_Date AS at, m.Batch_ID AS batch, o.Order_No AS orderNo, COALESCE(${whoSql('m')}, 'System') AS who
+     FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID LEFT JOIN Orders o ON o.Order_ID = m.Order_ID
+     WHERE b.Ingredient_ID = ? ORDER BY m.Movement_ID DESC LIMIT 500`, [g.Ingredient_ID]);
+  res.json({ history: rows });
 });
 
-// ---------- categories and audit trail ----------
+// ---------- the company's lists and the audit trail ----------
 
-categoryRoutes(router, CATEGORIES);
-// the ingredients timeline: ingredients, batches and stock moves made here (an order's own moves show under the order)
-auditRoute(router, ['Ingredient', 'Batch', 'Stock_Movement'], r => r.table !== 'Stock_Movement' || !(r.new ?? r.old)?.Order_ID);
+router.use(CATEGORIES.path, manage);
+router.use(LOCATIONS.path, manage);
+router.put('/:id/category', manage);
+router.put('/:id/location', manage);
+listRoutes(router, CATEGORIES);
+listRoutes(router, LOCATIONS);
+
+// the ingredients timeline: ingredients, batches, and the ingredient categories and storage locations
+auditRoute(router, ['Ingredient', 'Batch', 'Category'], r => r.table !== 'Category' || (r.new ?? r.old)?.Category_Type !== 'Menu');
 
 export default router;

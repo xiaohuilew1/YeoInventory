@@ -1,23 +1,21 @@
 // Ingredient checks used by both the browser and the API. The column rules come from the Ingredient,
-// Batch and Stock_Movement schemas (schemas.ts); messages are copied from design/ingredients.html.
+// Batch and Stock_Movement schemas (schemas.ts); messages are copied from the UI description.
 import { Form, Errors } from './validate';
-import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today } from './schemas';
-import { INGREDIENT_CATEGORIES, STORAGE_LOCATIONS } from './codes';
+import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today, reasonError } from './schemas';
+import { REMOVAL_REASONS, COUNT_CORRECTION } from './codes';
 export { plainNumber } from './schemas';
 
-// the units someone can pick, grouped like the mock's unit list
+// the units someone can pick, grouped like the unit list of the form
 export const unitGroups: [string, string[]][] = [
   ['Weight', ['mg', 'g', 'kg', 'oz', 'lb']],
-  ['Volume', ['ml', 'l', 'tsp', 'tbsp', 'cup', 'fl oz', 'gallon']],
+  ['Volume', ['ml', 'L', 'tsp', 'tbsp', 'cup', 'fl oz', 'gallon']],
   ['Count & packaging', ['pcs', 'dozen', 'pack', 'box', 'bag', 'bottle', 'can', 'tin', 'jar', 'carton', 'tray', 'tub', 'sachet', 'bunch', 'slice', 'loaf', 'roll', 'sheet']],
 ];
 export const units = unitGroups.flatMap(([, list]) => list);
 
-// the reasons for removing stock; they are saved in lower case so reports can group by them
-export const removeReasons = ['Expired', 'Spoiled', 'Damaged', 'Over-preparation', 'Spilled', 'Count correction', 'Other'];
-
-// the removal reasons that count as wastage in reports (count corrections and "other" don't)
-export const WASTE_REASONS = ['expired', 'spoiled', 'damaged', 'over-preparation', 'spilled'];
+// the reasons someone can pick when removing stock ("Others" asks for a description, which is what gets saved);
+// a stock count saves "Count correction" itself
+export const removeReasons = REMOVAL_REASONS.filter(r => r !== COUNT_CORRECTION);
 
 // read a field as trimmed text (missing fields count as empty)
 const get = (f: Form, key: string) => (f[key] ?? '').trim();
@@ -34,13 +32,19 @@ export const todayIso = today;
 export const daysUntil = (iso: string) =>
   Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(todayIso() + 'T00:00:00').getTime()) / 86400000);
 
-// the categories and storage locations to choose from: the system's list plus any typed under "Others"
-export const categoryChoices = (inUse: string[]) => [...new Set([...INGREDIENT_CATEGORIES, ...inUse])].sort();
-export const locationChoices = (inUse: string[]) => [...new Set([...STORAGE_LOCATIONS, ...inUse])].sort();
+// the expiry status of an ingredient from the batch that expires first: Expired, Expiring Soon (within 7 days),
+// Fresh, or none when nothing in stock expires
+export const EXPIRY_SOON_DAYS = 7;
+export function expiryStatus(expiry: string | null | undefined): 'Expired' | 'Expiring Soon' | 'Fresh' | '' {
+  if (!expiry) return '';
+  const days = daysUntil(expiry);
+  return days < 0 ? 'Expired' : days <= EXPIRY_SOON_DAYS ? 'Expiring Soon' : 'Fresh';
+}
 
-// the expiry date of a batch received today (Batch: a real date, later than the received date)
+// the expiry date of a batch received today: may be left empty (it doesn't expire); when given, later than today
 export function expiryError(v: string) {
-  return columnErrors(Batch, { Expiry_Date: v.trim(), Received_Date: today(), Quantity_Received: '1', Quantity_Remaining: 1 }).Expiry_Date ?? '';
+  if (!v.trim()) return '';
+  return columnErrors(Batch, { Expiry_Date: v.trim(), Received_Date: today() }).Expiry_Date ?? '';
 }
 
 // a stock quantity typed into a form (Batch.Quantity_Received / Stock_Movement.Quantity)
@@ -52,61 +56,55 @@ export function quantityError(v: string, label: string) {
 // what the add / edit check needs to know about the rest of the register
 export type IngredientContext = {
   editing: boolean;      // editing hides initial quantity and expiry
-  names: string[];       // other ingredient names of this shop, lower case
-  categories: string[];  // categories to choose from
-  supplierIds: string[]; // this shop's suppliers
-  locations: string[];   // storage locations to choose from
+  names: string[];       // other ingredient names of this company, lower case
+  categories: string[];  // the company's ingredient categories
+  supplierIds: string[]; // this company's active suppliers
+  locations: string[];   // the company's storage locations
+  unitLocked?: boolean;  // the ingredient is already used, so its unit can't change
+  unit?: string;         // its current unit
 };
-
-// a value chosen from a list, or typed under "Others…"
-const chosen = (f: Form, field: string) => (get(f, field) === '__new' ? get(f, field + 'New') : get(f, field));
 
 // add / edit ingredient
 export function checkIngredient(f: Form, ctx: IngredientContext) {
   // the columns this form fills in, checked by the Ingredient schema
   const e: Errors = fieldErrors(Ingredient, {
-    Ingredient_Name: get(f, 'aName'), Category: chosen(f, 'aCat'), Unit: get(f, 'aUnit'),
-    Minimum_Stock_Level: get(f, 'aMin'), Unit_Price: get(f, 'aCost'), Storage_Location: chosen(f, 'aLoc'), Supplier_ID: get(f, 'aSup'),
+    Ingredient_Name: get(f, 'aName'), Category: get(f, 'aCat'), Unit: get(f, 'aUnit'),
+    Minimum_Stock_Level: get(f, 'aMin'), Unit_Price: get(f, 'aCost'), Storage_Location: get(f, 'aLoc'), Supplier_ID: get(f, 'aSup'),
   }, {
     Ingredient_Name: 'aName', Category: 'aCat', Unit: 'aUnit', Minimum_Stock_Level: 'aMin', Unit_Price: 'aCost',
     Storage_Location: 'aLoc', Supplier_ID: 'aSup',
   });
 
-  // name: not already in this shop's register (Ingredient_Name is unique per shop)
+  // name: not already in this company's register (Ingredient_Name is unique per company)
   if (!e.aName && ctx.names.includes(get(f, 'aName').toLowerCase())) e.aName = 'This ingredient is already in your register';
 
-  // category: one from the list, or a new one under "Others" (a new one must not already exist)
-  if (get(f, 'aCat') === '__new') {
-    if (!get(f, 'aCatNew')) e.aCat = 'Give the new category a name';
-    else if (!e.aCat && ctx.categories.some(c => c.toLowerCase() === get(f, 'aCatNew').toLowerCase())) e.aCat = 'That category already exists';
-  } else if (!ctx.categories.includes(get(f, 'aCat'))) e.aCat = 'Choose a category';
+  // category and storage location: one of the company's own (added under Manage categories / locations)
+  if (!ctx.categories.length) e.aCat = 'Add a category first · Manage categories';
+  else if (!ctx.categories.includes(get(f, 'aCat'))) e.aCat = 'Choose a category';
+  if (!ctx.locations.length) e.aLoc = 'Add a storage location first · Manage locations';
+  else if (!ctx.locations.includes(get(f, 'aLoc'))) e.aLoc = 'Choose a storage location';
 
-  // unit: one from the list
-  if (!units.includes(get(f, 'aUnit'))) e.aUnit = 'Choose a unit from the list';
+  // unit: one from the list, and fixed once the ingredient is used (batches, recipes or purchase orders)
+  if (ctx.unitLocked && get(f, 'aUnit') !== ctx.unit) e.aUnit = 'The unit can’t change once the ingredient is used';
 
-  // initial quantity and the first batch's expiry (only when adding)
+  // initial quantity (0 or more) and the first batch's expiry (only when adding)
   if (!ctx.editing) {
-    const qty = quantityError(f.aQty ?? '', 'Initial quantity');
+    const qty = fieldErrors(Ingredient, { Quantity: get(f, 'aQty') }, { Quantity: 'aQty' }).aQty;
     if (qty) e.aQty = qty;
     const exp = expiryError(get(f, 'aExp'));
     if (exp) e.aExp = exp;
   }
 
-  // supplier: always required (Ingredient.Supplier_ID is NOT NULL), and one of this shop's suppliers
+  // supplier: always required (Ingredient.Supplier_ID is NOT NULL), and one of this company's active suppliers
   if (!ctx.supplierIds.length) e.aSup = 'Add a supplier first · every ingredient needs one';
   else if (!ctx.supplierIds.includes(get(f, 'aSup'))) e.aSup = 'Choose a supplier';
-
-  // storage location: one from the list, or a new one under "Others"
-  if (get(f, 'aLoc') === '__new') {
-    if (!get(f, 'aLocNew')) e.aLoc = 'Give the new location a name';
-  } else if (!ctx.locations.includes(get(f, 'aLoc'))) e.aLoc = 'Choose a storage location';
 
   // in the order of the form, so the first wrong field gets the focus
   const order = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', 'aSup', 'aLoc'];
   return Object.fromEntries(order.filter(k => e[k]).map(k => [k, e[k]]));
 }
 
-// receive a delivery: quantity, expiry date of the new batch, optional note
+// receive a delivery: quantity, expiry date of the new batch (empty: it doesn't expire), optional note
 export function checkReceive(f: Form) {
   const e: Errors = {};
   const qty = quantityError(f.adjQty ?? '', 'Quantity');
@@ -117,29 +115,39 @@ export function checkReceive(f: Form) {
   return e;
 }
 
-// the reason saved for a removal: the one picked, or the text typed under "Other"
-export const removalReason = (f: Form) => (get(f, 'adjReason') === 'Other' && get(f, 'adjOther') ? get(f, 'adjOther') : get(f, 'adjReason').toLowerCase());
+// the reason saved for a removal: the one picked, or the description typed under "Others"
+export const removalReason = (f: Form) => (get(f, 'adjReason') === 'Others' ? get(f, 'adjOther') || 'Others' : get(f, 'adjReason'));
 
-// remove stock: quantity (not more than is in stock), which batch, a reason, optional note
-export function checkRemove(f: Form, stock: number, unit: string, batches: { id: string; qty: number }[]) {
+// record wastage: which batch, quantity (not more than the batch has left), a reason, optional note
+export function checkRemove(f: Form, unit: string, batches: { id: string; qty: number }[]) {
   const e: Errors = {};
   const qty = quantityError(f.adjQty ?? '', 'Quantity');
   const v = Number(f.adjQty);
+  const batch = batches.find(b => b.id === get(f, 'adjBatch'));
+  if (!batch) e.adjBatch = 'Choose which batch this comes from';
   if (qty) e.adjQty = qty;
-  else if (v > stock + 1e-9) e.adjQty = `You only have ${fmtQty(stock)} ${unit} in stock`;
+  else if (batch && v > batch.qty + 1e-9) e.adjQty = `That batch only has ${fmtQty(batch.qty)} ${unit} left`;
 
-  // batch: "oldest first" or one of the open batches, holding enough
-  const pick = get(f, 'adjBatch');
-  const batch = batches.find(b => b.id === pick);
-  if (batches.length && pick !== 'fifo' && !batch) e.adjBatch = 'Choose which batch this comes from';
-  else if (!e.adjQty && batch && v > batch.qty + 1e-9) e.adjBatch = `That batch only has ${fmtQty(batch.qty)} ${unit} left`;
-
-  // a reason is required for a removal (Movement_Type Removal), 2 to 255 characters
-  if (!removeReasons.includes(get(f, 'adjReason'))) e.adjReason = 'A reason is required';
-  else {
-    const reason = fieldErrors(Stock_Movement, { Movement_Type: 'Removal', Reason: removalReason(f) }, { Reason: 'adjReason' });
-    if (reason.adjReason) e.adjReason = reason.adjReason;
-  }
+  // a reason is required: one of the list, or a description of 5 to 255 characters under "Others"
+  const reason = removalReason(f);
+  const r = !get(f, 'adjReason') || !removeReasons.includes(get(f, 'adjReason') as any) ? 'A reason is required' : reasonError(reason);
+  if (r) e[get(f, 'adjReason') === 'Others' && r !== 'A reason is required' ? 'adjOther' : 'adjReason'] = r;
   Object.assign(e, fieldErrors(Stock_Movement, { Note: get(f, 'adjNote') }, { Note: 'adjNote' }));
+  return e;
+}
+
+// record a stock count: the quantity counted (0 or more) and why (saved as the note of the correction)
+export function checkCount(f: Form, system: number) {
+  const e: Errors = {};
+  const counted = get(f, 'cntQty');
+  const qty = fieldErrors(Ingredient, { Quantity: counted }, { Quantity: 'cntQty' }).cntQty;
+  if (qty) e.cntQty = qty === 'Initial quantity is required' ? 'Enter the quantity you counted' : qty;
+  else if (Math.abs(Number(counted) - system) < 1e-9) e.cntQty = 'That matches the system quantity · nothing to correct';
+  const note = get(f, 'cntReason');
+  if (!note) e.cntReason = 'A reason is required';
+  else {
+    const n = fieldErrors(Stock_Movement, { Note: note }, { Note: 'cntReason' }).cntReason;
+    if (n) e.cntReason = n.replace('Note', 'The reason').replace('the note', 'the reason');
+  }
   return e;
 }
