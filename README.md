@@ -16,6 +16,9 @@ A web-based food inventory management system for small Malaysian restaurants (SM
 **Planned work:** [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) compares the app with the feature checklist and holds the
 agreed decisions and build plan. Nothing in it is built until the owner approves it.
 
+**AWS background:** [DEPLOYMENT.md](DEPLOYMENT.md) is the record behind the cloud setup: what was checked, the options that were weighed,
+the account's limits, the evidence, and optional hardening. This README is the operating manual and wins if the two differ.
+
 ## Contents
 
 0. [Start here: new maintainer, from zero](#start-here-new-maintainer-from-zero)
@@ -155,6 +158,7 @@ deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.p
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
 FEATURE_GAP_ANALYSIS.md
                    Feature checklist gap analysis, agreed decisions and build plan (awaiting the owner's approval)
+DEPLOYMENT.md      AWS background: investigation, options considered, account limits, evidence, optional hardening (this README is the manual)
 .env.example       Every setting the server reads
 ```
 
@@ -244,6 +248,7 @@ Settings:  SSM Parameter Store /yeo/*      Admin access: SSM (no SSH, no key pai
 Constraints of this AWS account (checked with the CLI): an organization policy allows **only ap-southeast-2** and blocks App Runner;
 the account is on the AWS **Free plan** (US$100+ credit, ends 2027-06-09, then the account closes unless upgraded), which allows only
 `db.t3.micro`/`db.t4g.micro` for RDS and **1-day backups**. Cost while everything runs 24×7 is about US$34 per month.
+Why this design, which options were ruled out, and the evidence behind it: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## 8. Deploying changes: GitHub to server
 

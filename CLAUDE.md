@@ -79,3 +79,5 @@ against a real backend.
 - Deploying to the cloud: the flow is local change → commit → GitHub → `npm run deploy`
   (the server pulls from GitHub). Read README.md first, and never push, deploy or change
   AWS without the owner's approval. Never commit secrets (this repository is public).
+  DEPLOYMENT.md holds the background (why this design, account limits, options ruled out,
+  optional hardening); README.md wins if the two differ.
