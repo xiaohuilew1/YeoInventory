@@ -2,6 +2,7 @@
 // the "Manage categories" modal and the audit trail modal (markup from the design mocks).
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { request } from './api';
 import { daysUntil } from '../../shared/ingredients';
 import { label, AUDIT_LABEL } from '../../shared/codes';
@@ -68,6 +69,22 @@ export function useModal<T extends string>() {
   }
   return { name, shown, open, close };
 }
+
+// a popup over the open popup, on its own dimmed layer: the popup under it stays as it was, with what was typed in
+// it. Escape and a click outside close only this one (the page leaves its own popup open while a layer is shown).
+// Open and close it with its own useModal(), which gives `shown`.
+export function Layer({ shown, close, children }: { shown: boolean; close: () => void; children: ReactNode }) {
+  return createPortal(
+    <div className={'overlay sub' + (shown ? ' open' : '')} tabIndex={-1}
+      onClick={e => { if (e.target === e.currentTarget) close(); }}
+      onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+// true while a layer is open, so a page's Escape key closes that layer and not the popup under it
+export const layerOpen = () => !!document.querySelector('.overlay.sub');
 
 // a toast at the bottom of the page; returns the function to show one and the element to render
 export function useToast(ms = 2400) {

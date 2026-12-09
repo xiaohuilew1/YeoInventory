@@ -7,7 +7,7 @@ import type { CSSProperties, FormEvent } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  ListModal, AuditModal, Category,
+  ListModal, AuditModal, Category, Layer, layerOpen, Toast,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
@@ -24,6 +24,12 @@ type Ingredient = {
   batches: Batch[]; expiry: string | null; done: Batch[];
 };
 type Data = { ingredients: Ingredient[]; categories: Category[]; locations: Category[]; suppliers: { id: string; name: string }[] };
+export type IngredientsData = Data;
+// the ingredient a form just added, for a page that uses it right away (the Menu page puts it in a recipe line)
+export type AddedIngredient = { id: string; name: string; unit: string };
+
+// the id of the category or location with this name ('' when there is none)
+const listId = (l: Category[], name: string) => l.find(c => c.name === name)?.id ?? '';
 type Status = 'in' | 'low' | 'out';
 type ModalName = 'add' | 'adj' | 'del' | 'arch' | 'cats' | 'locs' | 'audit';
 
@@ -104,7 +110,7 @@ export default function Ingredients({ me }: { me: User }) {
   // Escape closes the open modal, otherwise the detail panel
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || layerOpen()) return;
       if (modal.name) modal.close();
       else if (panelId) closePanel();
     };
@@ -271,7 +277,6 @@ export default function Ingredients({ me }: { me: User }) {
   }
 
   const panelG = ingredients.find(g => g.id === panelId) ?? null;
-  const listId = (l: Category[], name: string) => l.find(c => c.name === name)?.id ?? '';
 
   return (
     <>
@@ -392,7 +397,7 @@ export default function Ingredients({ me }: { me: User }) {
 
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
-        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} saved={msg => saved(msg, 900)} openList={n => modal.open(n)} />}
+        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
         {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} />}
         {modal.name === 'cats' && (
           <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
@@ -464,12 +469,17 @@ export default function Ingredients({ me }: { me: User }) {
 const ADD_FIELDS = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', 'aSup', 'aLoc'];
 const allTouched = () => Object.fromEntries(ADD_FIELDS.map(k => [k, true]));
 
-function IngredientModal({ data, editing, close, saved, openList }: {
-  data: Data; editing: Ingredient | null; close: () => void; saved: (msg: string) => void; openList: (n: 'cats' | 'locs') => void;
+// Also used over the Menu page's menu item popup (name: the ingredient typed there; keepPage: links that would
+// leave the page open in a new tab instead, so nothing typed in the popup underneath is lost).
+// Manage categories / locations open over this form, which keeps what was typed.
+export function IngredientModal({ data, editing, close, saved, reload, toast, name = '', keepPage = false }: {
+  data: Data; editing: Ingredient | null; close: () => void; saved: (msg: string, added?: AddedIngredient) => void;
+  reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean;
 }) {
   const g = editing;
+  const lists = useModal<'cats' | 'locs'>();
   const [f, setF] = useState<Form>({
-    aName: g?.name ?? '', aCat: g?.category ?? '', aUnit: g?.unit ?? '',
+    aName: g?.name ?? name, aCat: g?.category ?? '', aUnit: g?.unit ?? '',
     aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
     aSup: g?.supplierId ?? '', aLoc: g?.location ?? '',
   });
@@ -500,6 +510,11 @@ function IngredientModal({ data, editing, close, saved, openList }: {
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const bind = (id: string) => ({ id, value: f[id], onChange: (e: { target: { value: string } }) => set(id, e.target.value), onBlur: () => touch(id) });
 
+  // the company's first category or location, added from this form, is chosen for the user
+  const catCount = data.categories.length, locCount = data.locations.length;
+  useEffect(() => { if (catCount === 1 && !f.aCat) set('aCat', data.categories[0].name); }, [catCount]);
+  useEffect(() => { if (locCount === 1 && !f.aLoc) set('aLoc', data.locations[0].name); }, [locCount]);
+
   // save: check everything, then add or update through the API
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -514,17 +529,17 @@ function IngredientModal({ data, editing, close, saved, openList }: {
       return;
     }
     setState('saved');
-    saved(r.data.message);
+    saved(r.data.message, g ? undefined : { id: r.data.id, name: f.aName.trim(), unit: f.aUnit.trim() });
   }
 
   // the unit list, filtered by what has been typed
   const q = f.aUnit.trim().toLowerCase();
   const unitHits = unitGroups.map(([group, list]) => [group, list.filter(u => u.toLowerCase().includes(q))] as const).filter(([, list]) => list.length);
   const listLink = (n: 'cats' | 'locs', text: string) => (
-    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); openList(n); }}>{text}</a></p>
+    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); lists.open(n); }}>{text}</a></p>
   );
 
-  return (
+  return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
       <div className="mh">
         <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">{g ? `${g.id} · stock changes go through Update stock` : 'A quantity above 0 comes in as the first batch.'}</div></div>
@@ -595,7 +610,9 @@ function IngredientModal({ data, editing, close, saved, openList }: {
                 // every ingredient needs a supplier, so the first supplier has to be added before the first ingredient
                 <>
                   <select className="fld" id="aSup" disabled><option>No suppliers yet</option></select>
-                  <p className="micro">Every ingredient needs a supplier · <a href="/suppliers" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); go('/suppliers'); }}>add a supplier first</a></p>
+                  {keepPage
+                    ? <p className="micro">Every ingredient needs a supplier · <a href="/suppliers" target="_blank" rel="noopener" style={{ color: 'var(--ink)', fontWeight: 600 }}>add a supplier first</a> in a new tab, then come back here</p>
+                    : <p className="micro">Every ingredient needs a supplier · <a href="/suppliers" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); go('/suppliers'); }}>add a supplier first</a></p>}
                 </>
               )}
             </Field>
@@ -618,7 +635,20 @@ function IngredientModal({ data, editing, close, saved, openList }: {
         </form>
       </div>
     </div>
-  );
+    {lists.name && (
+      <Layer shown={lists.shown} close={lists.close}>
+        {lists.name === 'cats'
+          ? <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={lists.close} reload={reload} toast={toast}
+              items={data.ingredients.map(i => ({ id: i.id, name: i.name, listId: listId(data.categories, i.category) }))}
+              plural={n => (n === 1 ? 'ingredient' : 'ingredients')} title="Ingredients in"
+              note="Use the dropdown to move an ingredient to another category. A category nothing uses can then be deleted." />
+          : <ListModal base="/api/ingredients" path="/locations" noun="location" list={data.locations} close={lists.close} reload={reload} toast={toast}
+              items={data.ingredients.map(i => ({ id: i.id, name: i.name, listId: listId(data.locations, i.location) }))}
+              plural={n => (n === 1 ? 'ingredient' : 'ingredients')} title="Stored in"
+              note="Use the dropdown to move an ingredient to another location. A location nothing uses can then be deleted." />}
+      </Layer>
+    )}
+  </>);
 }
 
 // ---------- update stock: receive a delivery, record wastage, or record a stock count ----------
