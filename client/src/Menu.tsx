@@ -1,9 +1,10 @@
-// Menu: dish cards with live availability, recipes, categories, archive and audit trail.
-// Markup, CSS and copy follow design/menu.html; everything is read from and saved to the API.
+// Menu: dish cards with their availability (worked out by the system from recipes and usable stock, never switched
+// by hand), recipes, categories, archive and audit trail. Everyone sees the menu; the business owner and
+// administrators change it. Markup, CSS and copy follow design/menu.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, User } from './api';
-import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, CategoriesModal, AuditModal, Toast, Category } from './ui';
+import { User, manages } from './api';
+import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import { fmtQty } from '../../shared/ingredients';
 import {
@@ -11,10 +12,11 @@ import {
   recipeUnits, defaultRecipeUnit, completeLines, checkDish,
 } from '../../shared/menu';
 
-// ids follow the data dictionary: M0001 (menu item), I0001 (ingredient); a category is its name
-type Dish = { id: string; name: string; price: number; available: boolean; archived: boolean; categoryId: string; category: string; recipe: RecipeLine[] };
-type Data = { dishes: Dish[]; categories: Category[]; ingredients: MenuIngredient[] };
-type Ings = Record<string, MenuIngredient>;
+// ids follow the data dictionary: M0001 (menu item), I0001 (ingredient); an item keeps its category's name
+type Dish = { id: string; name: string; price: number; available: boolean; archived: boolean; ordered: boolean; category: string; recipe: RecipeLine[] };
+type Ing = MenuIngredient & { onHand: number };   // stock = usable (not expired), onHand = everything in stock
+type Data = { dishes: Dish[]; categories: Category[]; ingredients: Ing[] };
+type Ings = Record<string, Ing>;
 
 // call the menu API
 const send = (method: string, path: string, body?: object) => call('/api/menu', method, path, body);
@@ -48,14 +50,14 @@ const Photo = () => (
 export default function Menu({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
   const [filter, setFilter] = useState({ q: '', cats: [] as string[], avs: [] as string[], pmin: '', pmax: '' });
-  const [extraCats, setExtraCats] = useState<string[]>([]); // categories added in Manage categories that no dish uses yet
   const [fpop, setFpop] = useState(false);
-  const modal = useModal<'view' | 'edit' | 'cats' | 'del' | 'audit'>();
+  const modal = useModal<'view' | 'edit' | 'cats' | 'del' | 'arch' | 'audit'>();
   const [targetId, setTargetId] = useState<string | null>(null); // the dish the open modal is about
   const [editing, setEditing] = useState<Dish | null>(null);     // null = adding a new dish
   const { toast, el: toastEl } = useToast(3000);
+  const boss = manages(me);
 
-  // load the signed-in user and the menu
+  // load the menu
   async function load() {
     const r = await send('GET', '');
     if (r.ok) setData(r.data);
@@ -87,8 +89,8 @@ export default function Menu({ me }: { me: User }) {
   });
 
   if (!data) return null;
-  // the categories to show: the system's list, the ones in use, and the ones added on this page
-  const cats: Category[] = [...data.categories, ...extraCats.filter(n => !data.categories.some(c => c.name === n)).map(n => ({ id: n, name: n, count: 0 }))];
+  // the company's menu categories, with how many items use each
+  const cats: Category[] = data.categories;
   const usedCats = cats.filter(c => c.count > 0).length;
   const ings: Ings = Object.fromEntries(data.ingredients.map(i => [i.id, i]));
   const target = data.dishes.find(d => d.id === targetId) ?? null;
@@ -96,7 +98,7 @@ export default function Menu({ me }: { me: User }) {
   // ---------- actions ----------
 
   // open a modal about a dish
-  function openModal(name: 'view' | 'edit' | 'cats' | 'del' | 'audit', d: Dish | null = null) {
+  function openModal(name: 'view' | 'edit' | 'cats' | 'del' | 'arch' | 'audit', d: Dish | null = null) {
     if (d) setTargetId(d.id);
     if (name === 'edit') setEditing(d);
     modal.open(name);
@@ -108,27 +110,18 @@ export default function Menu({ me }: { me: User }) {
     setTimeout(() => { modal.close(); toast(msg); }, delay);
   }
 
-  // the toggle on a card: switch a dish on or off by hand (the card updates straight away)
-  async function toggle(d: Dish) {
-    const on = !d.available;
-    setData(p => p && { ...p, dishes: p.dishes.map(x => (x.id === d.id ? { ...x, available: on } : x)) });
-    const r = await send('POST', `/${d.id}/available`, { available: on });
-    if (!r.ok) { await load(); return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
-    toast(on ? `“${d.name}” back on the menu` : `“${d.name}” marked unavailable`);
-  }
-
   // archive or restore from the dish view
   async function setArchived(d: Dish) {
     const r = await send('POST', `/${d.id}/${d.archived ? 'restore' : 'archive'}`);
     if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
-    saved(d.archived ? `“${d.name}” restored to the menu` : `“${d.name}” archived · find it under the Archived filter`);
+    saved(r.data.message);
   }
 
   // delete after the confirmation
   async function remove(d: Dish) {
     const r = await send('DELETE', '/' + d.id);
-    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
-    saved(`“${d.name}” removed from the menu`);
+    if (!r.ok) { modal.close(); return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
+    saved(r.data.message);
   }
 
   // ---------- what the page shows ----------
@@ -139,12 +132,12 @@ export default function Menu({ me }: { me: User }) {
   const availableNow = live.filter(d => stateOf(d) === 'on').length;
   const avgMargin = live.length ? Math.round(live.reduce((s, d) => s + marginOf(d.price, dishCost(d.recipe, ings)), 0) / live.length) : 0;
 
-  // the dishes that pass the search, category, status and price filters
+  // the dishes that pass the search (name), category, availability and price filters
   const pmin = filterNumber(filter.pmin), pmax = filterNumber(filter.pmax);
   const list = data.dishes.filter(d => {
-    if (filter.cats.length && !filter.cats.includes(d.categoryId)) return false;
+    if (filter.cats.length && !filter.cats.includes(d.category)) return false;
     if (filter.avs.length ? !filter.avs.includes(stateOf(d)) : d.archived) return false;
-    if (filter.q.trim() && !`${d.name} ${d.category}`.toLowerCase().includes(filter.q.trim().toLowerCase())) return false;
+    if (filter.q.trim() && !d.name.toLowerCase().includes(filter.q.trim().toLowerCase())) return false;
     if (pmin !== null && d.price < pmin) return false;
     if (pmax !== null && d.price > pmax) return false;
     return true;
@@ -157,7 +150,7 @@ export default function Menu({ me }: { me: User }) {
   // the grid: a heading per category, then its cards (with the mock's staggered entrance)
   let idx = 0;
   const grid = cats.flatMap(c => {
-    const items = list.filter(d => d.categoryId === c.id);
+    const items = list.filter(d => d.category === c.name);
     if (!items.length) return [];
     const head = (
       <div key={'c' + c.id} className="cathead anim" style={{ '--d': (0.28 + idx * 0.06).toFixed(2) + 's' } as CSSProperties}>
@@ -173,10 +166,6 @@ export default function Menu({ me }: { me: User }) {
         <div className="cat">{d.category}</div>
         <div className="price num">{rm(d.price)}</div>
         <Pill d={d} ings={ings} />
-        {!d.archived && (
-          <button type="button" className="avtog" role="switch" aria-checked={d.available} aria-label={`${d.name} available`}
-            onClick={e => { e.stopPropagation(); toggle(d); }}><i></i></button>
-        )}
       </div>
     ));
     idx++;
@@ -191,12 +180,14 @@ export default function Menu({ me }: { me: User }) {
         <div>
           <div className="crumb">{me.companyName} · <b>Menu</b></div>
           <h1>Menu</h1>
-          <p className="sub">Every dish knows its recipe, its cost, and whether the kitchen can make it right now.</p>
+          <p className="sub">Every dish knows its recipe, its cost, and whether the kitchen can make it right now · availability updates by itself.</p>
         </div>
-        <div className="cta">
-          <button className="btn btn-ghost" onClick={() => openModal('cats')}>Manage categories</button>
-          <button className="btn btn-dark" onClick={() => openModal('edit')}>+ Add menu item</button>
-        </div>
+        {boss && (
+          <div className="cta">
+            <button className="btn btn-ghost" onClick={() => openModal('cats')}>Manage categories</button>
+            <button className="btn btn-dark" onClick={() => openModal('edit')}>+ Add menu item</button>
+          </div>
+        )}
       </div>
 
       {/* tiles */}
@@ -209,7 +200,7 @@ export default function Menu({ me }: { me: User }) {
           <div className="l">Available now</div><div className="v green num">{availableNow}</div><div className="s">every ingredient in stock</div>
         </div>
         <div className="tile glassP" style={{ '--d': '.16s' } as CSSProperties}>
-          <div className="l">Unavailable</div><div className="v red num">{live.length - availableNow}</div><div className="s">missing ingredients</div>
+          <div className="l">Unavailable</div><div className="v red num">{live.length - availableNow}</div><div className="s">no recipe or not enough stock</div>
         </div>
         <div className="tile glassP" style={{ '--d': '.22s' } as CSSProperties}>
           <div className="l">Average margin</div><div className="v num">{avgMargin}%</div><div className="s">selling price vs ingredient cost</div>
@@ -220,7 +211,7 @@ export default function Menu({ me }: { me: User }) {
       <div className="gridhead" style={{ '--d': '.28s' } as CSSProperties}>
         <div className="search-tbl">
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
-          <input type="text" placeholder="Search menu…" aria-label="Search menu" value={filter.q} onChange={e => setFilter({ ...filter, q: e.target.value })} />
+          <input type="text" placeholder="Search by name…" aria-label="Search the menu by name" value={filter.q} onChange={e => setFilter({ ...filter, q: e.target.value })} />
         </div>
         <div className="fwrap">
           <button type="button" className="fbtn" aria-expanded={fpop} aria-haspopup="true" onClick={() => setFpop(!fpop)}>
@@ -232,13 +223,13 @@ export default function Menu({ me }: { me: User }) {
             <div className="fgrp"><div className="fgt">Category</div><div>
               {cats.filter(c => c.count > 0).map(c => (
                 <label className="fchk" key={c.id}>
-                  <input type="checkbox" checked={filter.cats.includes(c.id)} onChange={() => setFilter({ ...filter, cats: flip(filter.cats, c.id) })} />
-                  <span>{c.name}</span><span className="cnum num">{live.filter(d => d.categoryId === c.id).length}</span>
+                  <input type="checkbox" checked={filter.cats.includes(c.name)} onChange={() => setFilter({ ...filter, cats: flip(filter.cats, c.name) })} />
+                  <span>{c.name}</span><span className="cnum num">{live.filter(d => d.category === c.name).length}</span>
                 </label>
               ))}
             </div></div>
-            <div className="fgrp"><div className="fgt">Status</div>
-              {([['on', 'Available', availableNow], ['off', 'Unavailable', live.length - availableNow], ['arch', 'Archived', data.dishes.length - live.length]] as const).map(([key, label, n]) => (
+            <div className="fgrp"><div className="fgt">Availability</div>
+              {([['on', 'Available', availableNow], ['off', 'Unavailable', live.length - availableNow], ...(boss ? [['arch', 'Archived', data.dishes.length - live.length]] : [])] as [string, string, number][]).map(([key, label, n]) => (
                 <label className="fchk" key={key}>
                   <input type="checkbox" checked={filter.avs.includes(key)} onChange={() => setFilter({ ...filter, avs: flip(filter.avs, key) })} />
                   <span>{label}</span><span className="cnum num">{n}</span>
@@ -255,9 +246,11 @@ export default function Menu({ me }: { me: User }) {
             <button type="button" className="fclear" onClick={() => setFilter({ ...filter, cats: [], avs: [], pmin: '', pmax: '' })}>Clear filters</button>
           </div>
         </div>
-        <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
-          <Icon d={P.clock} size={13} />View audit trail
-        </button>
+        {boss && (
+          <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
+            <Icon d={P.clock} size={13} />View audit trail
+          </button>
+        )}
       </div>
 
       {/* the menu grid (a new key when the filters change replays the entrance, like the mock) */}
@@ -265,27 +258,45 @@ export default function Menu({ me }: { me: User }) {
         {!data.dishes.length ? (
           <div className="empty">
             <div className="t">No dishes yet</div>
-            <div className="s">Add your first dish</div>
-            <button className="btn btn-dark" style={{ marginTop: 16 }} onClick={() => openModal('edit')}>+ Add menu item</button>
+            {boss ? <>
+              <div className="s">{cats.length ? 'Add your first dish' : 'Start with your menu categories, then add your first dish.'}</div>
+              <button className="btn btn-dark" style={{ marginTop: 16 }} onClick={() => openModal(cats.length ? 'edit' : 'cats')}>{cats.length ? '+ Add menu item' : 'Manage categories'}</button>
+            </> : <div className="s">The business owner or an administrator adds dishes.</div>}
           </div>
         ) : grid.length ? grid : (
-          <div className="empty"><div className="t">No dishes match</div><div className="s">Try a different search or filter.</div></div>
+          <div className="empty"><div className="t">No dishes found</div><div className="s">Try a different search or filter.</div></div>
         )}
       </div>
 
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
         {modal.name === 'view' && target && (
-          <ViewModal d={target} ings={ings} close={modal.close} edit={() => openModal('edit', target)}
-            archive={() => setArchived(target)} del={() => openModal('del', target)} />
+          <ViewModal d={target} ings={ings} boss={boss} close={modal.close} edit={() => openModal('edit', target)}
+            archive={() => (target.archived ? setArchived(target) : openModal('arch', target))} del={() => openModal('del', target)} />
         )}
-        {modal.name === 'edit' && <DishModal data={{ ...data, categories: cats }} ings={ings} editing={editing} close={modal.close} toast={toast} saved={msg => saved(msg, 800)} />}
+        {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} toast={toast} saved={msg => saved(msg, 800)} manageCats={() => modal.open('cats')} />}
         {modal.name === 'cats' && (
-          <CategoriesModal base="/api/menu" categories={cats} items={data.dishes} extra={extraCats} setExtra={setExtraCats} close={modal.close} reload={load} toast={toast}
+          <ListModal base="/api/menu" path="/categories" noun="category" list={cats} close={modal.close} reload={load} toast={toast}
+            items={data.dishes.map(d => ({ id: d.id, name: d.name, listId: cats.find(c => c.name === d.category)?.id ?? '' }))}
             plural={n => (n === 1 ? 'dish' : 'dishes')} title="Dishes in"
-            note="Use the dropdown to move a dish to another category. An empty category can then be deleted." />
+            note="Use the dropdown to move a dish to another category. A category no dish uses can then be deleted." />
         )}
         {modal.name === 'audit' && <AuditModal base="/api/menu" subtitle="Who added, edited or deleted menu items." close={modal.close} />}
+        {modal.name === 'arch' && target && (
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchT" style={{ width: 'min(400px,100%)' }}>
+            <div className="mh">
+              <h2 id="mArchT">Archive <span>{target.name}</span>?</h2>
+              <CloseButton close={modal.close} />
+            </div>
+            <div className="mb">
+              <p className="dlgp" style={{ margin: '2px 0 0' }}>It leaves the menu and can’t be ordered. Past orders keep it · find it under the Archived filter and restore it any time.</p>
+              <div className="mfoot">
+                <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
+                <button className="btn btn-dark" onClick={() => setArchived(target)}>Archive</button>
+              </div>
+            </div>
+          </div>
+        )}
         {modal.name === 'del' && target && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mDelT" style={{ width: 'min(400px,100%)' }}>
             <div className="mh">
@@ -293,7 +304,7 @@ export default function Menu({ me }: { me: User }) {
               <CloseButton close={modal.close} />
             </div>
             <div className="mb">
-              <p className="dlgp" style={{ margin: '2px 0 0' }}>The dish and its recipe will be deleted. A dish that is on past orders can’t be deleted · archive it instead. The deletion stays in the audit trail.</p>
+              <p className="dlgp" style={{ margin: '2px 0 0' }}>It was never ordered, so the dish and its recipe will be deleted. The deletion stays in the audit trail.</p>
               <div className="mfoot">
                 <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
                 <button className="btn btn-red-solid" onClick={() => remove(target)}>Delete</button>
@@ -310,10 +321,11 @@ export default function Menu({ me }: { me: User }) {
 
 // ---------- view a dish ----------
 
-function ViewModal({ d, ings, close, edit, archive, del }:
-  { d: Dish; ings: Ings; close: () => void; edit: () => void; archive: () => void; del: () => void }) {
+function ViewModal({ d, ings, boss, close, edit, archive, del }:
+  { d: Dish; ings: Ings; boss: boolean; close: () => void; edit: () => void; archive: () => void; del: () => void }) {
   const cost = dishCost(d.recipe, ings);
   const margin = marginOf(d.price, cost);
+  const short = d.recipe.filter(l => isLacking(l, ings[l.ingredientId])).map(l => ings[l.ingredientId]?.name ?? 'a removed ingredient');
   return (
     <div className="modal" id="mView" role="dialog" aria-modal="true" aria-labelledby="vName">
       <div className="mh">
@@ -327,29 +339,34 @@ function ViewModal({ d, ings, close, edit, archive, del }:
           <div><span>Cost</span><b className="num">{rm(cost)}</b></div>
           <div><span>Margin</span><b className={'num ' + marginClass(margin)}>{Math.round(margin)}%</b></div>
         </div>
-        <table className="rtab" aria-label="Recipe">
-          <thead><tr><th>Ingredient</th><th>Amount</th><th style={{ textAlign: 'right' }}>Cost</th></tr></thead>
+        {!d.archived && !d.recipe.length && <p className="micro" style={{ color: 'var(--red)' }}>Unavailable · no recipe yet. Add its ingredients to put it on sale.</p>}
+        {!d.archived && short.length > 0 && <p className="micro" style={{ color: 'var(--red)' }}>Unavailable · not enough {short.join(', ')} for one serving.</p>}
+        <table className="rtab" aria-label="Ingredient breakdown">
+          <thead><tr><th>Ingredient</th><th>Per serving</th><th>On hand</th><th style={{ textAlign: 'right' }}>Cost</th></tr></thead>
           <tbody>
             {d.recipe.map(l => {
               const ing = ings[l.ingredientId];
               return (
                 <tr key={l.ingredientId}>
-                  <td>{ing?.name ?? 'Missing ingredient'}{isLacking(l, ing) && <span className="outlbl">Out</span>}</td>
+                  <td>{ing?.name ?? 'Missing ingredient'}{isLacking(l, ing) && <span className="outlbl">Not enough</span>}</td>
                   <td className="num">{fmtQty(Number(l.qty))} {l.unit}</td>
+                  <td className="num">{ing ? <>{fmtQty(ing.onHand)} {ing.unit}{ing.onHand - ing.stock > 1e-9 && <span style={{ color: 'var(--ink3)' }}> · {fmtQty(ing.onHand - ing.stock)} expired</span>}</> : '·'}</td>
                   <td className="num" style={{ textAlign: 'right', fontWeight: 600 }}>{rm(ing ? ing.cost * needed(l, ing) : 0)}</td>
                 </tr>
               );
             })}
-            <tr className="tr"><td>Ingredient cost</td><td></td><td className="num" style={{ textAlign: 'right' }}>{rm(cost)}</td></tr>
+            <tr className="tr"><td>Ingredient cost</td><td></td><td></td><td className="num" style={{ textAlign: 'right' }}>{rm(cost)}</td></tr>
           </tbody>
         </table>
-        <div className="mfoot vfoot">
-          <button type="button" className="btn btn-red-solid" onClick={del}>Delete</button>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button type="button" className="btn btn-ghost" style={{ padding: '12px 22px', fontSize: 15 }} onClick={archive}>{d.archived ? 'Restore' : 'Archive'}</button>
-            <button type="button" className="btn btn-dark" onClick={edit}>Edit</button>
+        {boss ? (
+          <div className="mfoot vfoot">
+            {!d.ordered ? <button type="button" className="btn btn-red-solid" onClick={del}>Delete</button> : <span className="micro">On past orders · archive it instead of deleting</span>}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="btn btn-ghost" style={{ padding: '12px 22px', fontSize: 15 }} onClick={archive}>{d.archived ? 'Restore' : 'Archive'}</button>
+              {!d.archived && <button type="button" className="btn btn-dark" onClick={edit}>Edit</button>}
+            </div>
           </div>
-        </div>
+        ) : <div className="mfoot"><button type="button" className="btn btn-ghost" onClick={close}>Close</button></div>}
       </div>
     </div>
   );
@@ -360,13 +377,12 @@ function ViewModal({ d, ings, close, edit, archive, del }:
 type Row = { ingredientId: string; query: string; qty: string; unit: string };
 const blankRow = (): Row => ({ ingredientId: '', query: '', qty: '', unit: '' });
 
-function DishModal({ data, ings, editing, close, toast, saved }:
-  { data: Data; ings: Ings; editing: Dish | null; close: () => void; toast: Toast; saved: (msg: string) => void }) {
+function DishModal({ data, ings, editing, close, toast, saved, manageCats }:
+  { data: Data; ings: Ings; editing: Dish | null; close: () => void; toast: Toast; saved: (msg: string) => void; manageCats: () => void }) {
   const d = editing;
   const [f, setF] = useState<Form>({
     eName: d?.name ?? '',
-    eCat: d ? d.category : data.categories[0]?.name ?? '__new',
-    eCatNew: '',
+    eCat: d ? d.category : data.categories.length === 1 ? data.categories[0].name : '',
     ePrice: d ? d.price.toFixed(2) : '',
   });
   const [rows, setRows] = useState<Row[]>(d
@@ -381,7 +397,7 @@ function DishModal({ data, ings, editing, close, toast, saved }:
   const ctx = {
     names: data.dishes.filter(x => x.id !== d?.id).map(x => x.name.toLowerCase()),
     categories: data.categories.map(c => c.name),
-    ingredients: data.ingredients.filter(i => !i.deleted),
+    ingredients: data.ingredients.filter(i => !i.deleted && !i.archived),
   };
   const errors: Form = { ...checkDish(f, rows, ctx), ...serverErrors };
   const err = (id: string) => (touched[id] ? errors[id] : '');
@@ -389,7 +405,7 @@ function DishModal({ data, ings, editing, close, toast, saved }:
   // update a field / a recipe row (and forget any server error on it)
   function set(id: string, value: string) {
     setF(p => ({ ...p, [id]: value }));
-    setServerErrors(({ [id === 'eCatNew' ? 'eCat' : id]: _, ...rest }) => rest);
+    setServerErrors(({ [id]: _, ...rest }) => rest);
   }
   function setRow(i: number, change: Partial<Row>) {
     setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...change } : r)));
@@ -412,7 +428,8 @@ function DishModal({ data, ings, editing, close, toast, saved }:
   // save: check everything, then add or update through the API
   async function save() {
     setTouched({ eName: true, eCat: true, ePrice: true, eRecipe: true });
-    if (hasErrors(checkDish(f, rows, ctx))) return;
+    const local = checkDish(f, rows, ctx);
+    if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
     const body = { ...f, recipe: completeLines(rows).map(({ ingredientId, qty, unit }) => ({ ingredientId, qty, unit })) };
     const r = d ? await send('PUT', '/' + d.id, body) : await send('POST', '', body);
@@ -422,7 +439,7 @@ function DishModal({ data, ings, editing, close, toast, saved }:
       return;
     }
     setState('saved');
-    saved(d ? 'Menu item updated' : 'Menu item added · availability computed from its recipe');
+    saved(r.data.message);
   }
 
   // the live cost and margin under the recipe
@@ -444,21 +461,21 @@ function DishModal({ data, ings, editing, close, toast, saved }:
         </Field>
         <div className="frow">
           <Field id="eCat" label="Category" error={err('eCat')}>
-            <select className="fld" id="eCat" value={f.eCat}
-              onChange={e => { set('eCat', e.target.value); if (e.target.value === '__new') setTimeout(() => document.getElementById('eNewCat')?.focus(), 0); }}>
+            <select className="fld" id="eCat" value={f.eCat} disabled={!data.categories.length}
+              onChange={e => set('eCat', e.target.value)} onBlur={() => setTouched(t => ({ ...t, eCat: true }))}>
+              <option value="" disabled hidden>{data.categories.length ? 'Select a category' : 'No categories yet'}</option>
               {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-              <option value="__new">Others…</option>
             </select>
-            <div className="oline" hidden={f.eCat !== '__new'}>
-              <span>Others:</span><input id="eNewCat" type="text" aria-label="New category name" value={f.eCatNew} onChange={e => set('eCatNew', e.target.value)} />
-            </div>
+            {!data.categories.length && (
+              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); manageCats(); }}>Add a category first · Manage categories</a></p>
+            )}
           </Field>
           <Field id="ePrice" label="Selling price (RM)" error={err('ePrice')}>
             <input className="fld nospin" id="ePrice" type="number" min="0" step="0.10" placeholder="0.00" value={f.ePrice}
               onChange={e => set('ePrice', e.target.value)} onBlur={() => setTouched(t => ({ ...t, ePrice: true }))} />
           </Field>
         </div>
-        <Field label="Recipe" error={err('eRecipe')}>
+        <Field label="Recipe · without one the item stays Unavailable" error={err('eRecipe')}>
           <div>
             {rows.map((r, i) => {
               const ing = r.ingredientId ? ings[r.ingredientId] : undefined;

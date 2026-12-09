@@ -1,43 +1,48 @@
 import { Router } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
-import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, Person } from './db';
+import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, recordId, Person } from './db';
 import { Form, readForm, hasErrors } from '../shared/validate';
-import { checkDish, completeLines, menuCategoryChoices, RecipeLine } from '../shared/menu';
-import { MENU_CATEGORIES } from '../shared/codes';
-import { categoryRoutes, categoryList } from './common';
+import { checkDish, completeLines, RecipeLine } from '../shared/menu';
+import { MAX_RECIPE_LINES } from '../shared/codes';
+import { listRoutes, listItems, type ListOptions } from './common';
 import { auditRoute } from './audit';
+import { refreshAvailability, usableStock } from './availability';
+import { only, MANAGERS } from './roles';
 
-// every route here runs after the sign-in check, so res.locals.user is the signed-in user
+// every route here runs after the sign-in check, so res.locals.user is the signed-in user.
+// Everyone sees the menu; the business owner and administrators change it.
 const router = Router();
-const CATEGORIES = {
-  table: 'Menu_Item' as const, idColumn: 'Menu_Item_ID', nameColumn: 'Item_Name', system: MENU_CATEGORIES,
-  plural: (n: number) => (n === 1 ? 'dish' : 'dishes'), idPattern: ID.menuItem,
+const manage = only(...MANAGERS);
+
+const CATEGORIES: ListOptions = {
+  type: 'Menu', table: 'Menu_Item', idColumn: 'Menu_Item_ID', column: 'Category', noun: 'category', path: '/categories',
+  plural: n => (n === 1 ? 'dish' : 'dishes'), idPattern: ID.menuItem,
 };
 
-// load one menu item of this shop (null when it doesn't exist)
+// load one menu item of this company (null when it doesn't exist)
 async function findDish(companyId: string, id: unknown) {
   const [[row]] = await db.query<any[]>('SELECT * FROM Menu_Item WHERE Menu_Item_ID = ? AND Business_Owner_ID = ?', [idOf(id, ID.menuItem), companyId]);
   return row ?? null;
 }
 
-// read the recipe from the request: a list of { ingredientId, qty, unit }
+// read the recipe from the request: a list of { ingredientId, qty, unit } (one more than allowed is kept, so the check can say so)
 function readRecipe(body: any): RecipeLine[] {
-  const list = Array.isArray(body.recipe) ? body.recipe.slice(0, 50) : [];
+  const list = Array.isArray(body.recipe) ? body.recipe.slice(0, MAX_RECIPE_LINES + 1) : [];
   return list.map((l: any) => ({ ingredientId: typeof l?.ingredientId === 'string' ? l.ingredientId : '', qty: String(l?.qty ?? ''), unit: String(l?.unit ?? '') }));
 }
 
-// the lists the dish check needs: other names, categories, this shop's ingredients
+// the lists the dish check needs: other names, the menu categories, and the active ingredients (the only ones a recipe can use)
 async function dishContext(companyId: string, editingId: string) {
   const [names] = await db.query<any[]>(
     'SELECT LOWER(Item_Name) AS n FROM Menu_Item WHERE Business_Owner_ID = ? AND Menu_Item_ID <> ?', [companyId, editingId]);
-  const [ingredients] = await db.query<any[]>('SELECT Ingredient_ID AS id, Unit AS unit FROM Ingredient WHERE Business_Owner_ID = ?', [companyId]);
-  return { names: names.map(r => r.n), categories: (await categoryList(CATEGORIES, companyId)).map(c => c.name), ingredients };
+  const [ingredients] = await db.query<any[]>("SELECT Ingredient_ID AS id, Unit AS unit FROM Ingredient WHERE Business_Owner_ID = ? AND Status = 'Active'", [companyId]);
+  return { names: names.map(r => r.n), categories: (await listItems(CATEGORIES, companyId)).map(c => c.name), ingredients };
 }
 
-// the Menu_Item columns the form fills in
+// the Menu_Item columns the form fills in (Availability_Status is the system's)
 const columnsOf = (f: Form) => ({
   Item_Name: f.eName.trim(),
-  Category: (f.eCat === '__new' ? f.eCatNew : f.eCat).trim(),
+  Category: f.eCat.trim(),
   Selling_Price: r2(Number(f.ePrice)),
 });
 
@@ -46,12 +51,12 @@ async function saveRecipe(conn: PoolConnection, who: Person, dishId: string, rec
   const [before] = await conn.query<any[]>('SELECT * FROM Recipe_Line WHERE Menu_Item_ID = ?', [dishId]);
   const next = completeLines(recipe).map(l => ({ Menu_Item_ID: dishId, Ingredient_ID: l.ingredientId, Quantity_Per_Serving: r3(Number(l.qty)), Unit: l.unit }));
   for (const old of before.filter(b => !next.some(n => n.Ingredient_ID === b.Ingredient_ID))) {
-    await logAudit(conn, who, 'Delete', 'Recipe_Line', `${dishId}/${old.Ingredient_ID}`, old, null);
+    await logAudit(conn, who, 'Delete', 'Recipe_Line', recordId(dishId, old.Ingredient_ID), old, null);
     await conn.query('DELETE FROM Recipe_Line WHERE Menu_Item_ID = ? AND Ingredient_ID = ?', [dishId, old.Ingredient_ID]);
   }
   for (const line of next) {
     const old = before.find(b => b.Ingredient_ID === line.Ingredient_ID);
-    const key = `${dishId}/${line.Ingredient_ID}`;
+    const key = recordId(dishId, line.Ingredient_ID);
     if (!old) {
       await conn.query('INSERT INTO Recipe_Line SET ?', [line]);
       await logAudit(conn, who, 'Create', 'Recipe_Line', key, null, line);
@@ -68,53 +73,55 @@ async function saveRecipe(conn: PoolConnection, who: Person, dishId: string, rec
 
 // ---------- the menu ----------
 
-// everything the page shows: menu items with recipes, categories, and ingredients with their usable stock
+// everything the page shows: menu items with recipes, categories, and ingredients with their usable and on-hand stock
 router.get('/', async (req, res) => {
   const companyId = res.locals.user.company_id;
   const [dishes] = await db.query<any[]>(
     `SELECT Menu_Item_ID AS id, Item_Name AS name, Selling_Price AS price, Availability_Status = 'Available' AS available,
-            Status = 'Archived' AS archived, Category AS categoryId, Category AS category
+            Status = 'Archived' AS archived, Category AS category,
+            EXISTS (SELECT 1 FROM Order_Item o WHERE o.Menu_Item_ID = Menu_Item.Menu_Item_ID) AS ordered
      FROM Menu_Item WHERE Business_Owner_ID = ? ORDER BY Item_Name`, [companyId]);
   const [lines] = await db.query<any[]>(
     `SELECT r.Menu_Item_ID AS dishId, r.Ingredient_ID AS ingredientId, r.Quantity_Per_Serving AS qty, r.Unit AS unit
      FROM Recipe_Line r JOIN Menu_Item d ON d.Menu_Item_ID = r.Menu_Item_ID
      WHERE d.Business_Owner_ID = ? ORDER BY r.Ingredient_ID`, [companyId]);
-  // usable stock = batches that have not expired
-  const [ingredients] = await db.query<any[]>(
-    `SELECT i.Ingredient_ID AS id, i.Ingredient_Name AS name, i.Unit AS unit, i.Unit_Price AS cost, i.Status = 'Archived' AS archived, 0 AS deleted,
-            COALESCE((SELECT SUM(b.Quantity_Remaining) FROM Batch b WHERE b.Ingredient_ID = i.Ingredient_ID AND b.Expiry_Date >= CURDATE()), 0) AS stock
-     FROM Ingredient i WHERE i.Business_Owner_ID = ? ORDER BY i.Ingredient_Name`, [companyId]);
+  const [onHand] = await db.query<any[]>('SELECT Ingredient_ID AS id, Quantity AS qty FROM Ingredient WHERE Business_Owner_ID = ?', [companyId]);
+  const usable = await usableStock(db, companyId);
 
   // give each menu item its recipe; turn 0/1 flags into true/false
   for (const d of dishes) {
     d.available = !!d.available;
     d.archived = !!d.archived;
+    d.ordered = !!d.ordered;
     d.recipe = lines.filter(l => l.dishId === d.id).map(({ ingredientId, qty, unit }) => ({ ingredientId, qty, unit }));
   }
-  for (const i of ingredients) { i.archived = !!i.archived; i.deleted = false; i.stock = Number(i.stock); }
-  res.json({ dishes, ingredients, categories: await categoryList(CATEGORIES, companyId), categoryChoices: menuCategoryChoices(dishes.map(d => d.category)) });
+  const ingredients = Object.values(usable)
+    .map(i => ({ ...i, onHand: Number(onHand.find(o => o.id === i.id)?.qty ?? 0) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  res.json({ dishes, ingredients, categories: await listItems(CATEGORIES, companyId) });
 });
 
-// add a menu item with its recipe
-router.post('/', async (req, res) => {
-  const user = res.locals.user;
+// add a menu item (with a recipe or without one; without one it stays Unavailable)
+router.post('/', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const f = readForm(req.body), recipe = readRecipe(req.body);
   const errors = checkDish(f, recipe, await dishContext(user.company_id, ''));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
   const id = await transaction(async conn => {
-    const row = { Menu_Item_ID: await nextId(conn, 'Menu_Item', 'Menu_Item_ID', 'M', 4), ...columnsOf(f), Availability_Status: 'Available', Status: 'Active', Business_Owner_ID: user.company_id };
+    const row = { Menu_Item_ID: await nextId(conn, 'Menu_Item', 'Menu_Item_ID', 'M', 4), ...columnsOf(f), Availability_Status: 'Unavailable', Status: 'Active', Business_Owner_ID: user.company_id };
     await conn.query('INSERT INTO Menu_Item SET ?', [row]);
     await logAudit(conn, user, 'Create', 'Menu_Item', row.Menu_Item_ID, null, row);
     await saveRecipe(conn, user, row.Menu_Item_ID, recipe);
+    await refreshAvailability(conn, user, user.company_id, { menuItemIds: [row.Menu_Item_ID] });
     return row.Menu_Item_ID;
   });
-  res.json({ id });
+  res.json({ id, message: 'Menu item added · availability computed from its recipe' });
 });
 
-// edit a menu item and its recipe
-router.put('/:id', async (req, res) => {
-  const user = res.locals.user;
+// edit a menu item and its recipe (past orders keep the price they were sold at: Order_Item.Unit_Price)
+router.put('/:id', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const old = await findDish(user.company_id, req.params.id);
   if (!old) return res.status(404).json({ error: 'That dish no longer exists.' });
   const f = readForm(req.body), recipe = readRecipe(req.body);
@@ -127,47 +134,32 @@ router.put('/:id', async (req, res) => {
     const diff = changes(old, next);
     if (diff) await logAudit(conn, user, 'Update', 'Menu_Item', old.Menu_Item_ID, diff.old, diff.new);
     await saveRecipe(conn, user, old.Menu_Item_ID, recipe);
+    await refreshAvailability(conn, user, user.company_id, { menuItemIds: [old.Menu_Item_ID] });
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: 'Menu item updated' });
 });
 
-// the availability toggle on a card: Availability_Status "Available" or "Unavailable"
-router.post('/:id/available', async (req, res) => {
-  const user = res.locals.user;
+// archive (Status "Archived": hidden from the menu and can't be ordered) or restore (Status "Active") a menu item
+router.post('/:id/:action', manage, async (req, res, next) => {
+  const { action } = req.params;
+  if (action !== 'archive' && action !== 'restore') return next();
+  const user: Person = res.locals.user;
   const d = await findDish(user.company_id, req.params.id);
-  if (!d || d.Status === 'Archived') return res.status(404).json({ error: 'That dish is not on the menu.' });
-  if (typeof req.body.available !== 'boolean') return res.status(400).json({ error: 'Choose on or off.' });
-  const next = req.body.available ? 'Available' : 'Unavailable';
-  await transaction(async conn => {
-    await conn.query('UPDATE Menu_Item SET Availability_Status = ? WHERE Menu_Item_ID = ?', [next, d.Menu_Item_ID]);
-    if (d.Availability_Status !== next) await logAudit(conn, user, 'Update', 'Menu_Item', d.Menu_Item_ID, { Availability_Status: d.Availability_Status }, { Availability_Status: next });
-  });
-  res.json({ ok: true });
-});
-
-// archive (Status "Archived": hidden from the menu) or restore (Status "Active") a menu item
-async function setArchived(user: Person, id: string, archive: boolean) {
-  const d = await findDish(user.company_id, id);
-  if (!d) return false;
-  const status = archive ? 'Archived' : 'Active';
+  if (!d) return res.status(404).json({ error: 'That dish no longer exists.' });
+  const status = action === 'archive' ? 'Archived' : 'Active';
   await transaction(async conn => {
     await conn.query('UPDATE Menu_Item SET Status = ? WHERE Menu_Item_ID = ?', [status, d.Menu_Item_ID]);
     if (d.Status !== status) await logAudit(conn, user, 'Update', 'Menu_Item', d.Menu_Item_ID, { Status: d.Status }, { Status: status });
+    if (status === 'Active') await refreshAvailability(conn, user, user.company_id, { menuItemIds: [d.Menu_Item_ID] });
   });
-  return true;
-}
-router.post('/:id/archive', async (req, res) => {
-  const ok = await setArchived(res.locals.user, req.params.id, true);
-  res.status(ok ? 200 : 404).json(ok ? { ok } : { error: 'That dish no longer exists.' });
-});
-router.post('/:id/restore', async (req, res) => {
-  const ok = await setArchived(res.locals.user, req.params.id, false);
-  res.status(ok ? 200 : 404).json(ok ? { ok } : { error: 'That dish no longer exists.' });
+  res.json({ ok: true, message: action === 'archive'
+    ? `${d.Item_Name} archived · find it under the Archived filter`
+    : `${d.Item_Name} restored to the menu` });
 });
 
-// delete a menu item and its recipe; one that is on an order is kept (archive it instead)
-router.delete('/:id', async (req, res) => {
-  const user = res.locals.user;
+// remove a menu item that was never ordered, with its recipe; one that is on an order is kept (archive it instead)
+router.delete('/:id', manage, async (req, res) => {
+  const user: Person = res.locals.user;
   const d = await findDish(user.company_id, req.params.id);
   if (!d) return res.status(404).json({ error: 'That dish no longer exists.' });
   const [[sold]] = await db.query<any[]>('SELECT COUNT(*) AS n FROM Order_Item WHERE Menu_Item_ID = ?', [d.Menu_Item_ID]);
@@ -175,17 +167,19 @@ router.delete('/:id', async (req, res) => {
   await transaction(async conn => {
     // each row is logged while it still exists, then removed
     const [lines] = await conn.query<any[]>('SELECT * FROM Recipe_Line WHERE Menu_Item_ID = ?', [d.Menu_Item_ID]);
-    for (const l of lines) await logAudit(conn, user, 'Delete', 'Recipe_Line', `${d.Menu_Item_ID}/${l.Ingredient_ID}`, l, null);
+    for (const l of lines) await logAudit(conn, user, 'Delete', 'Recipe_Line', recordId(d.Menu_Item_ID, l.Ingredient_ID), l, null);
     await logAudit(conn, user, 'Delete', 'Menu_Item', d.Menu_Item_ID, d, null);
     await conn.query('DELETE FROM Recipe_Line WHERE Menu_Item_ID = ?', [d.Menu_Item_ID]);
     await conn.query('DELETE FROM Menu_Item WHERE Menu_Item_ID = ?', [d.Menu_Item_ID]);
   });
-  res.json({ ok: true });
+  res.json({ ok: true, message: `${d.Item_Name} removed from the menu` });
 });
 
 // ---------- categories and audit trail ----------
 
-categoryRoutes(router, CATEGORIES);
-auditRoute(router, ['Menu_Item', 'Recipe_Line']);
+router.use(CATEGORIES.path, manage);
+router.put('/:id/category', manage);
+listRoutes(router, CATEGORIES);
+auditRoute(router, ['Menu_Item', 'Recipe_Line', 'Category'], r => r.table !== 'Category' || (r.new ?? r.old)?.Category_Type === 'Menu');
 
 export default router;
