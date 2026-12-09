@@ -13,6 +13,9 @@ A web-based food inventory management system for small Malaysian restaurants (SM
 [see what the server is doing](#10-operating-the-cloud-environment) ·
 [run the app on your PC](#4-run-it-locally).
 
+**Planned work:** [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) compares the app with the feature checklist and holds the
+agreed decisions and build plan. Nothing in it is built until the owner approves it.
+
 ## Contents
 
 0. [Start here: new maintainer, from zero](#start-here-new-maintainer-from-zero)
@@ -108,7 +111,10 @@ The sign-in expires after some hours. When a script says the CLI is not logged i
    audit trail), the UI rules (desktop 1440 px, light theme, allowed font sizes, "·" as separator) and the build order.
    The `design/` mock-ups it mentions are not part of this repository.
 6. The app starts **empty**. Never seed demo data (CLAUDE.md rule); data enters through the UI.
-7. Windows/PowerShell notes for tool shells on the owner's PC: a terminal opened before a tool was installed has a stale
+7. Before building anything from the feature checklist, read [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md): it lists what is
+   missing, the decisions already agreed (email, order intake, tables, role access, Groq) and the build order. Do not start
+   building until the owner approves the plan, and ask the owner twice before any `npm run db:reset`.
+8. Windows/PowerShell notes for tool shells on the owner's PC: a terminal opened before a tool was installed has a stale
    PATH (the deploy scripts refresh it themselves); set `PYTHONUTF8=1` before calling the AWS CLI (otherwise it crashes
    printing non-ASCII text); pass JSON to the AWS CLI with `file://` instead of inline quotes; keep `.ps1` files ASCII-only
    (Windows PowerShell 5.1 misreads UTF-8 without a BOM); PowerShell script execution is disabled on that PC, so run scripts
@@ -147,6 +153,8 @@ shared/            Validation rules and constants used by both browser and API (
 schema.sql         The whole database (17 tables), run on every server start
 deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.ps1, check.mjs, aws/ (server bootstrap + templates)
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
+FEATURE_GAP_ANALYSIS.md
+                   Feature checklist gap analysis, agreed decisions and build plan (awaiting the owner's approval)
 .env.example       Every setting the server reads
 ```
 
