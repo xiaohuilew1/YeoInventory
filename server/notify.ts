@@ -1,10 +1,11 @@
 // Notifications: the alerts behind the bell. Modules call notify() when something happens; the daily checks
-// look for batches about to expire, expired batches and unusual wastage. Each shop sees its own alerts.
+// look for batches about to expire, expired batches and unusual wastage. Each company sees its own alerts, and
+// each role only the kinds it can act on.
 import { Router } from 'express';
 import type { Pool, PoolConnection } from 'mysql2/promise';
-import { db } from './db';
-import { fmtQty, WASTE_REASONS } from '../shared/ingredients';
-import { suggestedQty } from '../shared/suppliers';
+import { db, type Person } from './db';
+import { fmtQty } from '../shared/ingredients';
+import { COUNT_CORRECTION } from '../shared/codes';
 
 type Db = Pool | PoolConnection;
 export type Note = { company: string; type: 'po' | 'stock' | 'exp' | 'ord' | 'rep' | 'staff'; severity: 'r' | 'a' | 'g' | 'n'; title: string; body: string; link: string };
@@ -23,16 +24,23 @@ export async function notify(conn: Db, n: Note, repeat?: { by: 'title' | 'both';
     [n.company, n.type, n.severity, n.title.slice(0, 120), n.body.slice(0, 255), n.link]);
 }
 
-// an ingredient at or below its minimum level (checked after every stock change and every edit of the minimum)
+// the kinds of alert each role sees: the general staff have no purchase orders, reports or staff accounts
+const SEES: Record<Person['kind'], Note['type'][]> = {
+  BO: ['po', 'stock', 'exp', 'ord', 'rep', 'staff'], AD: ['po', 'stock', 'exp', 'ord', 'rep'], GS: ['stock', 'exp', 'ord'],
+};
+
+// low stock (at or below the minimum level) and out of stock (zero): checked after every stock change and every
+// edit of the minimum, at most one alert of each a day per ingredient
 export async function checkLow(conn: Db, ingredientId: string) {
   const [[g]] = await conn.query<any[]>(
-    `SELECT Ingredient_Name AS name, Unit AS unit, Quantity AS qty, Minimum_Stock_Level AS min, Business_Owner_ID AS shop
+    `SELECT Ingredient_Name AS name, Unit AS unit, Quantity AS qty, Minimum_Stock_Level AS min, Business_Owner_ID AS company
      FROM Ingredient WHERE Ingredient_ID = ? AND Status = 'Active'`, [ingredientId]);
-  if (!g || g.qty > g.min) return;
-  const title = g.qty <= 0 ? `${g.name} is out of stock` : g.qty < g.min ? `${g.name} is below minimum` : `${g.name} is at its minimum`;
+  if (!g || Number(g.qty) > Number(g.min)) return;
+  const out = Number(g.qty) <= 0;
   await notify(conn, {
-    company: g.shop, type: 'stock', severity: g.qty <= 0 ? 'r' : 'a', title, link: '/suppliers',
-    body: `${fmtQty(g.qty)} ${g.unit} left · minimum ${fmtQty(g.min)} ${g.unit} · suggested ${fmtQty(suggestedQty(g.qty, g.min))} ${g.unit}`,
+    company: g.company, type: 'stock', severity: out ? 'r' : 'a', link: '/ingredients',
+    title: out ? `${g.name} is out of stock` : `${g.name} is low on stock`,
+    body: `${fmtQty(g.qty)} ${g.unit} left · minimum ${fmtQty(g.min)} ${g.unit}`,
   }, { by: 'title', hours: 24 });
 }
 
@@ -82,9 +90,9 @@ export async function dailyChecks() {
     const [[w]] = await db.query<any[]>(
       `SELECT COALESCE(SUM(IF(DATE(m.Movement_Date) = CURDATE() - INTERVAL 1 DAY, m.Quantity * i.Unit_Price, 0)), 0) AS yesterday,
               COALESCE(SUM(IF(DATE(m.Movement_Date) < CURDATE() - INTERVAL 1 DAY, m.Quantity * i.Unit_Price, 0)), 0) / 28 AS average
-       FROM Stock_Movement m JOIN Ingredient i ON i.Ingredient_ID = m.Ingredient_ID
-       WHERE i.Business_Owner_ID = ? AND m.Movement_Type = 'Removal' AND m.Reason IN (?)
-         AND m.Movement_Date >= CURDATE() - INTERVAL 29 DAY AND m.Movement_Date < CURDATE()`, [id, WASTE_REASONS]);
+       FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID
+       WHERE i.Business_Owner_ID = ? AND m.Movement_Type = 'Removal' AND m.Reason <> ?
+         AND m.Movement_Date >= CURDATE() - INTERVAL 29 DAY AND m.Movement_Date < CURDATE()`, [id, COUNT_CORRECTION]);
     if (w.average > 0 && w.yesterday > 2 * w.average) {
       await notify(db, { company: id, type: 'rep', severity: 'r', title: 'Wastage was high yesterday',
         body: `RM ${Number(w.yesterday).toFixed(2)} · ${(w.yesterday / w.average).toFixed(1)}× the daily average`, link: '/reports' }, { by: 'both', hours: 20 });
@@ -96,22 +104,26 @@ export async function dailyChecks() {
 
 export const notifications = Router();
 
-// the latest 6 alerts of the signed-in person's shop, and how many are unread
+// the latest 6 alerts of the signed-in person's company that their role sees, and how many are unread
 notifications.get('/', async (req, res) => {
-  const shop = res.locals.user.company_id;
-  const [[count]] = await db.query<any[]>('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND read_at IS NULL', [shop]);
+  const user: Person = res.locals.user;
+  const [[count]] = await db.query<any[]>('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND type IN (?) AND read_at IS NULL',
+    [user.company_id, SEES[user.kind]]);
   const [items] = await db.query<any[]>(
     `SELECT id, type, severity, title, body, link, read_at IS NULL AS unread, created_at AS at
-     FROM notifications WHERE company_id = ? ORDER BY created_at DESC, id DESC LIMIT 6`, [shop]);
+     FROM notifications WHERE company_id = ? AND type IN (?) ORDER BY created_at DESC, id DESC LIMIT 6`, [user.company_id, SEES[user.kind]]);
   res.json({ unread: Number(count.n), items: items.map(x => ({ ...x, unread: !!x.unread })) });
 });
 
-// mark one alert read (a click on it), or every alert of the shop ("Mark all read")
+// mark one alert read (a click on it), or every alert the person sees ("Mark all read")
 notifications.post('/:id/read', async (req, res) => {
-  await db.query('UPDATE notifications SET read_at = NOW() WHERE id = ? AND company_id = ? AND read_at IS NULL', [Number(req.params.id) || 0, res.locals.user.company_id]);
+  const user: Person = res.locals.user;
+  await db.query('UPDATE notifications SET read_at = NOW() WHERE id = ? AND company_id = ? AND type IN (?) AND read_at IS NULL',
+    [Number(req.params.id) || 0, user.company_id, SEES[user.kind]]);
   res.json({ ok: true });
 });
 notifications.post('/read-all', async (req, res) => {
-  await db.query('UPDATE notifications SET read_at = NOW() WHERE company_id = ? AND read_at IS NULL', [res.locals.user.company_id]);
+  const user: Person = res.locals.user;
+  await db.query('UPDATE notifications SET read_at = NOW() WHERE company_id = ? AND type IN (?) AND read_at IS NULL', [user.company_id, SEES[user.kind]]);
   res.json({ ok: true });
 });

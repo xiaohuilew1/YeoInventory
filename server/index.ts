@@ -10,11 +10,13 @@ import ingredients from './ingredients';
 import menu from './menu';
 import orders from './orders';
 import suppliers from './suppliers';
-import reports from './reports';
+import reports, { fileReports } from './reports';
 import dashboard from './dashboard';
 import staff from './staff';
 import profile from './profile';
-import { notifications, dailyChecks } from './notify';
+import { notifications } from './notify';
+import { nightly, scheduleNightly } from './nightly';
+import { watchFeed } from './intake';
 
 // hosted (NODE_ENV=production): the session cookie must be signed with a real secret, never the built-in one
 const production = process.env.NODE_ENV === 'production';
@@ -59,7 +61,7 @@ app.use(session({
   cookie: { httpOnly: true, sameSite: 'lax', secure: production },
 }));
 
-// sign in, register, staff join and password reset are open to everyone
+// sign in, register, device enrolment and password reset are open to everyone
 app.use('/api/auth', auth);
 
 // every other API route needs a signed-in user; load them (and their company) for the routes
@@ -95,8 +97,12 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   res.status(500).json({ error: 'Something went wrong on the server. Try again.' });
 });
 
-// clear alerts older than 30 days and run today's checks (expiring batches, wastage) once the API starts
-dailyChecks().catch(err => console.error('Daily checks failed', err.message));
+// the night's work (alerts, availability, drafts, reports) once now that the API starts, then every night at 12:00 AM
+nightly(fileReports);
+scheduleNightly(fileReports);
+
+// new orders in the sales feed (order_intake) are taken in every 10 seconds
+watchFeed();
 
 // the host gives the port in PORT; on this computer it is 4000 (the Vite dev server passes /api on to it)
 const port = Number(process.env.PORT) || 4000;

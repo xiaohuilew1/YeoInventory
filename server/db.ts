@@ -1,8 +1,8 @@
 import './env';
 import mysql, { PoolConnection } from 'mysql2/promise';
 import fs from 'fs';
-import type { TableName, AuditAction } from '../shared/codes';
-import { Audit_Log, columnErrors, ID as PERSON_ID } from '../shared/schemas';
+import type { TableName, IdTable, AuditAction } from '../shared/codes';
+import { Audit_Log, columnErrors, ID } from '../shared/schemas';
 
 // connection settings for the MySQL server: from .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME),
 // otherwise a local server with its default root account
@@ -44,8 +44,8 @@ export function utcOffset() {
 export const SQL_MODE = 'NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION,STRICT_ALL_TABLES';
 db.on('connection', conn => { conn.query('SET SESSION sql_mode = ?, time_zone = ?', [SQL_MODE, utcOffset()]); });
 
-// the largest values the columns hold: quantities are DECIMAL(10,3), money is DECIMAL(10,2)
-export { MAX_QTY, MAX_AMOUNT } from '../shared/codes';
+// the largest values the columns hold
+export { MAX_QTY, MAX_PRICE, MAX_ORDER_TOTAL, MAX_PO_TOTAL } from '../shared/codes';
 export type Conn = PoolConnection;
 
 // run several queries as one transaction: either all of them are saved or none are
@@ -68,9 +68,11 @@ export async function transaction<T>(work: (conn: PoolConnection) => Promise<T>)
 
 // the next id of a table in its stated format: the number after the highest one so far
 // (BO0001, BO0002 … · I0001 … · O0000001 …). FOR UPDATE makes a second request wait, so two can't share one.
-export async function nextId(conn: PoolConnection, table: TableName, column: string, prefix: string, digits: number) {
+// `company` limits the count to one company, for numbers that are unique per company (ORD000001, PO000001).
+export async function nextId(conn: PoolConnection, table: IdTable, column: string, prefix: string, digits: number, company?: string) {
   const [[row]] = await conn.query<any[]>(
-    `SELECT MAX(CAST(SUBSTRING(${column}, ${prefix.length + 1}) AS UNSIGNED)) AS n FROM \`${table}\` FOR UPDATE`);
+    `SELECT MAX(CAST(SUBSTRING(${column}, ${prefix.length + 1}) AS UNSIGNED)) AS n FROM \`${table}\`
+     ${company ? 'WHERE Business_Owner_ID = ?' : ''} FOR UPDATE`, company ? [company] : []);
   const next = Number(row.n ?? 0) + 1;
   if (next >= 10 ** digits) throw new Error(`No ${table} ids left (${prefix}${'9'.repeat(digits)} was the last one)`);
   return prefix + String(next).padStart(digits, '0');
@@ -78,11 +80,7 @@ export async function nextId(conn: PoolConnection, table: TableName, column: str
 
 // an id taken from the URL or the body: kept only when it has the table's format, otherwise '' (matches nothing)
 export const idOf = (v: unknown, pattern: RegExp) => (typeof v === 'string' && pattern.test(v) ? v : '');
-export const ID = {
-  ingredient: /^I[0-9]{4}$/, batch: /^B[0-9]{6}$/, menuItem: /^M[0-9]{4}$/, order: /^O[0-9]{7}$/,
-  supplier: /^S[0-9]{3}$/, po: /^PO[0-9]{5}$/, report: /^R[0-9]{4}$/,
-  owner: PERSON_ID.owner, admin: PERSON_ID.admin, staff: PERSON_ID.staff,
-};
+export { ID };
 
 // round to 2 decimals (money) or 3 decimals (every quantity: stock, batches, movements, recipes)
 export const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -96,8 +94,15 @@ export type Person = {
   kind: 'BO' | 'AD' | 'GS';   // which of the three tables they are in
   name: string;
   role: string;               // Business owner / Administrator / Cashier / Kitchen
-  company_id: string;         // the shop: its Business_Owner_ID
+  company_id: string;         // the company: its Business_Owner_ID
+  system?: true;              // the system itself, not a person (see systemActor)
 };
+
+// the system acting on its own (the sales feed, automatic draft purchase orders, the night run). Its audit lines
+// are written under the company's business owner (Audit_Log records exactly one person) and carry "By": "System",
+// so the audit trail shows System as who did it. Its stock movements record no person at all.
+export const systemActor = (companyId: string): Person =>
+  ({ id: companyId, kind: 'BO', name: 'System', role: 'System', company_id: companyId, system: true });
 
 // the three "who did it" columns of Stock_Movement and Audit_Log, with exactly one filled in
 export const personColumns = (p: Person) => ({
@@ -114,25 +119,30 @@ export const whoSql = (alias: string) =>
 
 // ---------- audit trail ----------
 
-// each table's primary key columns (a two-column key is written "M0001/I0002" in Record_ID)
+// each audited table's primary key columns (a two-column key is written "M0001,I0002" in Record_ID)
 const KEYS: Record<TableName, string[]> = {
   Business_Owner: ['Business_Owner_ID'], Administrator: ['Administrator_ID'], General_Staff: ['General_Staff_ID'],
-  Ingredient: ['Ingredient_ID'], Batch: ['Batch_ID'], Stock_Movement: ['Movement_ID'], Menu_Item: ['Menu_Item_ID'],
-  Recipe_Line: ['Menu_Item_ID', 'Ingredient_ID'], Order: ['Order_ID'], Order_Item: ['Order_ID', 'Menu_Item_ID'],
-  Supplier: ['Supplier_ID'], Purchase_Order: ['PO_ID'], Purchase_Order_Line: ['PO_ID', 'Ingredient_ID'],
-  Report: ['Report_ID'], Audit_Log: ['Log_ID'],
+  Supplier: ['Supplier_ID'], Ingredient: ['Ingredient_ID'], Batch: ['Batch_ID'], Menu_Item: ['Menu_Item_ID'],
+  Recipe_Line: ['Menu_Item_ID', 'Ingredient_ID'], Orders: ['Order_ID'], Order_Item: ['Order_ID', 'Menu_Item_ID'],
+  Purchase_Order: ['PO_ID'], Purchase_Order_Line: ['PO_ID', 'Ingredient_ID'], Report: ['Report_ID'], Category: ['Category_ID'],
 };
+// the Record_ID of a row with a two-column key
+export const recordId = (...parts: string[]) => parts.join(',');
 
 // write one Audit_Log row: who did a Create / Update / Delete to which record, with the old and new values.
 // The record must exist when the row is written, so a delete is logged just before the record is removed.
 export async function logAudit(conn: PoolConnection, who: Person, action: AuditAction, table: TableName, recordId: string,
   oldValue: Record<string, unknown> | null, newValue: Record<string, unknown> | null) {
   // Record_ID must exist in the table named in Table_Name
-  const parts = recordId.split('/'), keys = KEYS[table];
+  const parts = recordId.split(','), keys = KEYS[table];
   const [found] = await conn.query<any[]>(
     `SELECT 1 FROM \`${table}\` WHERE ${keys.map(k => `${k} = ?`).join(' AND ')}`, parts);
   if (parts.length !== keys.length || !found.length) throw new Error(`Audit: ${table} ${recordId} does not exist`);
 
+  if (who.system) {
+    if (action === 'Delete') oldValue = { ...oldValue, By: 'System' };
+    else newValue = { ...newValue, By: 'System' };
+  }
   const row = {
     Log_ID: await nextId(conn, 'Audit_Log', 'Log_ID', 'L', 7),
     Action: action, Table_Name: table, Record_ID: recordId,
