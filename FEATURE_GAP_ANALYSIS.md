@@ -418,15 +418,31 @@ Ingredients and view the Menu; general staff may complete orders.
 | `c052179` | Menu: small hint text such as "Add a category first · Manage categories" shows at its intended size |
 | `7ad995f` | A popup can open over a popup (`Layer`): Manage categories and Manage locations open over the Add ingredient form instead of replacing it, so nothing typed is lost |
 | `2b0a111` | Menu: a new ingredient can be added from the Add menu item popup. The search list offers "+ Add “…” as a new ingredient" and a note under the recipe offers the same; the new ingredient goes straight into the recipe line. Manage categories in that popup opens over it too |
+| `e3ffa6c` | Profile: the business owner can save their name and email again. The check for an email already in use still read `General_Staff.Email`, which the rebuild removed, so every save failed |
+| `09788a3` | Profile: a business type typed under "Others" follows the registration rule (letters and spaces); the profile page had let "&" through and refused accented letters |
 
-Each was deployed and checked; the popup work was also driven in a headless browser (17 checks).
+The first six were deployed and checked; the popup work was also driven in a headless browser (17 checks). The two
+profile fixes turned up while checking the data dictionary against the code (below).
+
+### Data dictionary and ERD (2026-12-10)
+
+`ERD_DBDL_Data_Dictionary (updated 2026-12-10).docx`, in the documents folder beside this repository (the original is
+kept), now matches `schema.sql` and the rules the API enforces:
+
+- The ERD (figure 2.6.1) shows all 19 tables: `Category` beside Business_Owner, and `order_intake`, `notifications` and
+  `sessions` in a dashed box as technical support tables. The DBDL lists them, and the data dictionary gains sections
+  3.1.2.16 to 3.1.2.19 in the same format as the others.
+- 36 cells of the 15 original tables now say what the system does. Categories and storage locations come from the
+  `Category` list. Menu availability is automatic only. Quantities go up to 9,999,999.999. Edit, void and purchase order
+  reasons are 2 to 255 characters, remarks 1 to 500. `Trend_Insight` is TEXT and always filled. Audit values are JSON,
+  with a password or PIN written as "••••". A locked administrator is also unlocked by a password reset by email, and a
+  general staff PIN reset alone does not unlock the account.
 
 ## Still open (2026-12-10)
 
 - **Email:** the SMTP settings (for example a Gmail address and app password) are not set. Until they are, the passcode is
   shown on screen, so anyone who can reach the site can register a company. Put them in SSM (README section 10).
 - **Google sign-in** is built but off until an OAuth client exists and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set.
-- **Data dictionary and ERD:** add the `Category` table and the three technical tables, so the documents match `schema.sql`.
 - **Regenerate the Groq key** after the assignment, since it was shared in the chat; then update `.env` and `/yeo/GROQ_API_KEY`.
 - **Mock-ups:** `design/` still shows what the checklist replaced (the availability toggle, the record order form, the
   status `Amended`). The checklist wins (CLAUDE.md).
