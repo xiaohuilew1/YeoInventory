@@ -179,7 +179,7 @@ html[data-theme="dark"] .blogo{filter:invert(1)}
 .chartBox{position:relative;margin-top:14px}
 .chartBox svg{width:100%;height:190px;display:block}
 .yl,.xl{font-size:9px;fill:var(--ink3)}
-.tip{position:absolute;pointer-events:none;background:var(--glass2);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--stroke);border-radius:11px;box-shadow:var(--shadow);padding:8px 11px;font-size:11px;opacity:0;transform:translate(-50%,6px);transition:opacity .15s ease,transform .15s ease;white-space:nowrap;z-index:5}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--stroke);border-radius:11px;box-shadow:var(--shadow);padding:8px 11px;font-size:11px;opacity:0;transform:translate(-50%,6px);transition:opacity .15s ease,transform .15s ease;white-space:nowrap;z-index:5}
 .tip.on{opacity:1;transform:translate(-50%,0)}
 .tip .d{font-weight:700;margin-bottom:3px}
 .tip .l{display:flex;align-items:center;gap:6px;color:var(--ink2)}
@@ -224,7 +224,7 @@ tbody tr:last-child td{border-bottom:none}
 .overlay[hidden]{display:none}
 .overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-left,0px));padding-top:calc(16px + env(safe-area-inset-top,0px));padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));background:rgba(10,11,14,0);backdrop-filter:blur(0px);-webkit-backdrop-filter:blur(0px);transition:background .3s ease,backdrop-filter .3s ease;overflow:auto}
 .overlay.open{background:rgba(10,11,14,.3);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-.modal{width:min(420px,100%);background:var(--glass2);backdrop-filter:blur(24px) saturate(1.8);-webkit-backdrop-filter:blur(24px) saturate(1.8);border:1px solid var(--pborder);border-radius:20px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);padding:26px;opacity:0;transform:scale(.94) translateY(14px);transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1)}
+.modal{width:min(420px,100%);background:#f2f3f6;border:1px solid var(--pborder);border-radius:20px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);padding:26px;opacity:0;transform:scale(.94) translateY(14px);transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1)}
 .overlay.open .modal{opacity:1;transform:none}
 .modal h3{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
 .modal p{margin:9px 0 0;font-size:13px;line-height:1.6;color:var(--ink2)}
