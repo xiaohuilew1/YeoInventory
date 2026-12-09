@@ -30,14 +30,18 @@ export async function writeInsight(type: string, data: any, from: string, to: st
   const template = insightFor(type, data);
   const key = process.env.GROQ_API_KEY;
   if (!key) return template;
+  const model = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+  // a reasoning model (gpt-oss) thinks before it answers and the thinking counts toward max_tokens: keep it short
+  // and leave it out of the reply, or the budget runs out and the answer comes back empty
+  const reasoning = /gpt-oss/i.test(model) ? { reasoning_effort: 'low', include_reasoning: false } : {};
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
-        model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
-        temperature: 0.3, max_tokens: 220,
+        model, ...reasoning,
+        temperature: 0.3, max_tokens: 1024,
         messages: [
           { role: 'system', content: 'You advise the owner of a small Malaysian restaurant. Write 2 or 3 short sentences of trend insight from the report figures given. Mention the most important number, a trend or comparison, and one practical suggestion. Money is in RM. Use **bold** for at most three key figures or names. No lists, no headings, no greeting.' },
           { role: 'user', content: `${type} report for ${rangeLabel(from, to)}:\n${JSON.stringify(keyFigures(type, data))}` },
