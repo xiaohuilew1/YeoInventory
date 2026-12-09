@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yeo Inventory progress report</title>
+<meta name="claude:search" content="A progress report for the Yeo Inventory restaurant stock app, drawing every line of its feature checklist as a ticked square grouped by module. Readers scan what each module delivers, who can do what, improvements made after the build, how it was tested, where it runs and what is still open. A clean light grey status page with green ticks, like a completed checklist or a project delivery report.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a delivery report for the project team and assessor, calm, exact, nothing padded
+   IDEA the feature checklist itself, every line ticked, set in the app's own monochrome register
+   PICTURE all 180 checklist lines drawn as tick squares, one row per module, grouped by section
+   COLOUR the app's grey ground and ink, white panels, green for built, amber for waiting on a cloud setting
+   TYPE Inter (the app's system sans) in the app's sizes 13/15/16/18/22/28/42, weights 400/600/700
+   LAYOUT title, finding and figures across the top, tick grid full width beneath; modules in two columns; one column under 600px */
+:root{color-scheme:light dark;--bg:light-dark(#f3f4f6,#101114);--panel:light-dark(#ffffff,#1a1b20);--ink:light-dark(#111216,#f0f1f4);--ink2:light-dark(#55585f,#a9acb5);--ink3:light-dark(#6b6e78,#8d909a);--rule:light-dark(rgba(17,18,22,.11),rgba(255,255,255,.12));--green:light-dark(#2e7d46,#56b873);--on:light-dark(#ffffff,#0f1a13);--amber:light-dark(#9c6a0d,#e2ac45);--amberbg:light-dark(#f7edd6,#2f250f);--chip:light-dark(rgba(17,18,22,.05),rgba(255,255,255,.07))}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-x:clip}
+a{color:var(--ink);text-underline-offset:3px}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.band+.band{padding-top:0}
+h1{font-size:42px;line-height:1.05;letter-spacing:-.02em;font-weight:700;margin:0 0 16px;text-wrap:balance;max-width:18em}
+h2{font-size:22px;line-height:1.2;letter-spacing:-.01em;font-weight:700;margin:0 0 6px}
+h3{font-size:18px;line-height:1.25;font-weight:700;margin:0}
+.lede{font-size:18px;line-height:1.5;color:var(--ink2);margin:0;max-width:40em}
+.lede b{color:var(--ink);font-weight:600}
+.sub{font-size:15px;color:var(--ink2);margin:0 0 20px;max-width:46em}
+.meta{font-size:13px;color:var(--ink3);margin:18px 0 0}
+.top{display:grid;gap:28px;align-items:end}
+@media(min-width:900px){.top{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--rule)}
+.fig1{padding:12px 12px 12px 0;border-bottom:1px solid var(--rule)}
+.fig1 b{display:block;font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.fig1 span{font-size:13px;color:var(--ink2)}
+.board{margin-top:28px;background:var(--panel);border:1px solid var(--rule);border-radius:18px;padding:8px 22px 16px}
+.row{display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.lab{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-content:start}
+.lab b{font-size:15px;font-weight:600}
+.lab em{font-style:normal;font-size:13px;font-weight:600;color:var(--green);white-space:nowrap;text-align:right}
+.lab span{grid-column:1/-1;font-size:13px;color:var(--ink3)}
+.groups{display:flex;flex-wrap:wrap;gap:8px 14px}
+.grp{display:flex;flex-direction:column;gap:3px}
+.cells{display:flex;flex-wrap:wrap;gap:4px}
+.c{position:relative;width:22px;height:22px;border-radius:6px;background:var(--green);cursor:default}
+.c::after{content:"";position:absolute;left:8px;top:4px;width:5px;height:10px;border:solid var(--on);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.c.w{background:var(--amberbg);box-shadow:inset 0 0 0 1.5px var(--amber)}
+.c.w::after{border-color:var(--amber)}
+.c:hover,.c.on{outline:2px solid var(--ink);outline-offset:1px}
+.sl{font-size:13px;color:var(--ink3);line-height:1}
+.foot{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding-top:14px}
+.key{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2)}
+.key .c{width:16px;height:16px;border-radius:5px}
+.key .c::after{left:5px;top:2px;width:4px;height:8px}
+#cap{font-size:15px;color:var(--ink2);margin:0;min-height:3.2em;flex:1 1 320px}
+#cap b{color:var(--ink);font-weight:600}
+.mods{display:grid;gap:16px}
+@media(min-width:820px){.mods{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:16px;padding:20px 22px}
+.ph{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:10px}
+.ph span{font-size:13px;color:var(--ink3)}
+.ph em{margin-left:auto;font-style:normal;font-size:13px;font-weight:600;color:var(--green);white-space:nowrap}
+.panel ul{margin:0;padding-left:18px}
+.panel li{font-size:15px;margin:4px 0}
+details{margin-top:12px;border-top:1px solid var(--rule);padding-top:10px}
+summary{font-size:15px;font-weight:600;cursor:pointer;padding:6px 0}
+summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:4px}
+.tl h4{font-size:13px;font-weight:600;color:var(--ink2);margin:12px 0 4px}
+.tl ul{list-style:none;padding:0}
+.tl li{position:relative;padding-left:22px;font-size:15px;margin:3px 0}
+.tl li::before{content:"";position:absolute;left:4px;top:5px;width:5px;height:10px;border:solid var(--green);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.tl li.w::before{border-color:var(--amber)}
+.tl li small{display:block;font-size:13px;color:var(--amber)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--rule);border-radius:14px;overflow:hidden}
+th,td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--rule);font-size:15px}
+th{font-size:13px;font-weight:600;color:var(--ink2);background:var(--chip)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--chip);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.ok{color:var(--green);font-weight:600;white-space:nowrap}
+.tag{display:inline-block;font-size:13px;font-weight:600;color:var(--ink2);background:var(--chip);border-radius:99px;padding:1px 9px;margin-left:6px;white-space:nowrap}
+.two{display:grid;gap:28px}
+@media(min-width:900px){.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px;margin:8px 0 14px}
+.node{flex:1 1 150px;background:var(--panel);border:1px solid var(--rule);border-radius:14px;padding:12px 14px}
+.node b{display:block;font-size:15px}
+.node span{font-size:13px;color:var(--ink2)}
+.arr{align-self:center;font-size:18px;color:var(--ink3)}
+.open li{font-size:16px;margin:8px 0}
+.open b{font-weight:600}
+@media(max-width:600px){
+h1{font-size:28px}
+.lede{font-size:16px}
+.row{grid-template-columns:1fr;gap:8px}
+.board{padding:6px 14px 14px}
+table{font-size:13px}
+th,td{padding:8px 10px}
+.stack thead{display:none}
+.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--rule)}
+.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 12px;text-align:right}
+.stack td::before{content:attr(data-l);font-weight:600;color:var(--ink2);text-align:left}
+.flow{flex-direction:column}
+.arr{transform:rotate(90deg)}
+}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<div class="top">
+<div>
+<h1>Every line of the Yeo Inventory feature checklist is built and running live</h1>
+<p class="lede">All <b>180 lines</b> across the six modules and the cross-module rules are delivered and deployed. <b>176</b> work on the live site today. The other <b>4</b> are built but wait for an email server or Google sign-in credentials in the cloud settings.</p>
+<p class="meta">Status on 10 December 2026 · live at <a href="https://donldlr815efo.cloudfront.net">donldlr815efo.cloudfront.net</a> · code at <a href="https://github.com/xiaohuilew1/YeoInventory">github.com/xiaohuilew1/YeoInventory</a></p>
+</div>
+<div class="figs">
+<div class="fig1"><b>180 of 180</b><span>checklist lines built (about half existed before the build)</span></div>
+<div class="fig1"><b>6 + 1</b><span>modules, plus the rules across all modules</span></div>
+<div class="fig1"><b>62 of 62</b><span>end-to-end checks passed on the live site</span></div>
+<div class="fig1"><b>21</b><span>commits on 10 December: modules, fixes and docs</span></div>
+</div>
+</div>
+
+<div class="board" aria-label="The feature checklist, every line drawn as a square">
+<div id="grid"><p class="sub">The checklist grid needs JavaScript; every line is also listed under each module below.</p></div>
+<div class="foot">
+<span class="key"><i class="c"></i>Built and working on the live site</span>
+<span class="key"><i class="c w"></i>Built, waits for a cloud setting</span>
+<p id="cap">Point at a square to read its checklist line.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="modules">
+<div class="wrap">
+<h2>What each module delivers</h2>
+<p class="sub">Module owners are as named in the checklist. Open a module's list to see each of its lines ticked.</p>
+<div class="mods">
+
+<article class="panel" data-m="1">
+<div class="ph"><h3>1. User module</h3><span>Pang Chun Sean</span><em>37 of 37</em></div>
+<ul>
+<li>The business owner registers with the company details; the system creates the company code (YEO-####)</li>
+<li>Sign in with email, password and a 6-digit passcode, or with Google; general staff pick their name and enter a PIN on a device enrolled with the company code</li>
+<li>Three wrong tries lock an account; the business owner unlocks it; deactivated accounts cannot sign in</li>
+<li>Staff accounts for administrators and general staff, with the IC or passport and age rules, PIN reset, deactivate and delete when unused</li>
+<li>A profile for every role; the business owner edits the company and can close the company account</li>
+</ul>
+</article>
+
+<article class="panel" data-m="2">
+<div class="ph"><h3>2. Ingredient module</h3><span>Lew Xiao Hui</span><em>34 of 34</em></div>
+<ul>
+<li>The company's own categories and storage locations, managed from the page or from inside the Add ingredient form</li>
+<li>Ingredient register with batches: the opening quantity becomes the first batch, expiry is optional, status Fresh, Expiring Soon or Expired</li>
+<li>Daily work: deliveries, wastage per batch with a reason, and stock counts with the difference worked out; every movement is kept</li>
+<li>Alerts for low stock, out of stock and expiry within 7 days; the oldest batch is used first and expired batches are skipped</li>
+</ul>
+</article>
+
+<article class="panel" data-m="3">
+<div class="ph"><h3>3. Menu module</h3><span>Yeoh Zhi Xiang</span><em>23 of 23</em></div>
+<ul>
+<li>Menu categories and items with archive and restore; past orders keep the price they were sold at</li>
+<li>Recipes of up to 30 ingredients, with units converted (g and kg, ml and L)</li>
+<li>Availability is worked out by the system and names the ingredient that is short</li>
+<li>Ingredient breakdown with the quantity on hand; an ingredient missing from the register can be added without leaving the Add menu item popup</li>
+</ul>
+</article>
+
+<article class="panel" data-m="4">
+<div class="ph"><h3>4. Order module</h3><span>Pang Chun Sean</span><em>25 of 25</em></div>
+<ul>
+<li>Orders arrive from the till through the sales feed, checked every 10 seconds; invalid orders are rejected with the reason</li>
+<li>Ingredients are deducted by recipe when an order arrives, and menu availability updates</li>
+<li>Five statuses; the business owner or an administrator edits or voids with a reason, and stock is returned by the rules</li>
+<li>Daily sales record, archive, and a Send sample orders button for demonstrations</li>
+</ul>
+</article>
+
+<article class="panel" data-m="5">
+<div class="ph"><h3>5. Supplier module</h3><span>Lew Xiao Hui</span><em>34 of 34</em></div>
+<ul>
+<li>Supplier directory with linked ingredients and prices; archive is blocked while a purchase order is in progress</li>
+<li>Draft purchase orders made automatically for low stock, one per supplier, with the suggested quantity explained; manual purchase orders too</li>
+<li>Submit, then the business owner approves or rejects with a reason; cancel with a reason any time before receiving</li>
+<li>Receiving records quantity and expiry per line, creates batches, adds stock and updates the unit price; PDF view of each order</li>
+</ul>
+</article>
+
+<article class="panel" data-m="6">
+<div class="ph"><h3>6. Report module</h3><span>Yeoh Zhi Xiang</span><em>21 of 21</em></div>
+<ul>
+<li>Business Performance, Inventory Health and Wastage Exceptions reports, each with its charts</li>
+<li>Weekly, monthly and yearly reports filed by the system at 12:00 AM; date range reports by the business owner</li>
+<li>A trend insight written by the Groq AI service, with a template insight when it does not answer</li>
+<li>Report list with filters, PDF export and remarks by the business owner; reports are never deleted</li>
+</ul>
+</article>
+
+<article class="panel" data-m="7">
+<div class="ph"><h3>Across all modules</h3><span>Shared rules</span><em>6 of 6</em></div>
+<ul>
+<li>Errors under each field in the requirement wording, and a success message after each save</li>
+<li>A confirmation before delete, archive, void and cancel; "No … found" when a search finds nothing</li>
+<li>Each role sees and does only its part, checked in the page and again by the server</li>
+<li>An audit log in every module: who changed what and when, with old and new values</li>
+</ul>
+</article>
+
+<article class="panel">
+<div class="ph"><h3>Who can do what</h3><span>As built</span></div>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Area</th><th>Business owner</th><th>Administrator</th><th>General staff</th></tr></thead>
+<tbody>
+<tr><td data-l="Area">Ingredients</td><td data-l="Business owner">All</td><td data-l="Administrator">All</td><td data-l="General staff">Deliveries, wastage, counts</td></tr>
+<tr><td data-l="Area">Menu</td><td data-l="Business owner">All</td><td data-l="Administrator">All</td><td data-l="General staff">View</td></tr>
+<tr><td data-l="Area">Orders</td><td data-l="Business owner">All</td><td data-l="Administrator">All</td><td data-l="General staff">View, complete</td></tr>
+<tr><td data-l="Area">Purchase orders</td><td data-l="Business owner">All, approves</td><td data-l="Administrator">All but approve</td><td data-l="General staff">None</td></tr>
+<tr><td data-l="Area">Reports</td><td data-l="Business owner">All, remarks</td><td data-l="Administrator">View</td><td data-l="General staff">None</td></tr>
+<tr><td data-l="Area">Staff, company</td><td data-l="Business owner">Yes</td><td data-l="Administrator">No</td><td data-l="General staff">No</td></tr>
+</tbody>
+</table>
+</div>
+</article>
+
+</div>
+</div>
+</section>
+
+<section class="band" id="after">
+<div class="wrap">
+<h2>Improved after the build</h2>
+<p class="sub">Found while deploying and reviewing on 10 December, then fixed, deployed and checked the same day.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Change</th><th>Why it mattered</th><th>Commit</th></tr></thead>
+<tbody>
+<tr><td data-l="Change">Groq now writes the report insight</td><td data-l="Why">The AI model spent its whole answer budget thinking, so every report silently fell back to the template text</td><td data-l="Commit"><code>6215eeb</code></td></tr>
+<tr><td data-l="Change">Every popup is solid<span class="tag">Owner request</span></td><td data-l="Why">The page behind showed through the see-through glass and mixed with the popup's text</td><td data-l="Commit"><code>de58971</code></td></tr>
+<tr><td data-l="Change">Add a new ingredient from the Add menu item popup<span class="tag">Owner request</span></td><td data-l="Why">A dish whose ingredients were not set up yet meant closing the popup and starting again</td><td data-l="Commit"><code>2b0a111</code></td></tr>
+<tr><td data-l="Change">A popup opens over a popup</td><td data-l="Why">Manage categories used to replace the form it was opened from, losing what had been typed</td><td data-l="Commit"><code>7ad995f</code></td></tr>
+<tr><td data-l="Change">Menu hint text at its intended size</td><td data-l="Why">A missing style made small hints show as large bold text</td><td data-l="Commit"><code>c052179</code></td></tr>
+<tr><td data-l="Change">Post-deploy check follows the new sign-up form</td><td data-l="Why">It still posted the old form, so every deploy would have reported a failure</td><td data-l="Commit"><code>c6fa13b</code></td></tr>
+<tr><td data-l="Change">Data dictionary and ERD match the database</td><td data-l="Why">The Word document showed 15 of the 19 tables, and 36 of its rules no longer matched what the system enforces</td><td data-l="Commit"><code>d48458f</code></td></tr>
+<tr><td data-l="Change">The business owner can save their own name and email</td><td data-l="Why">The page still checked an email column that general staff no longer have, so every save failed</td><td data-l="Commit"><code>e3ffa6c</code></td></tr>
+<tr><td data-l="Change">One business type rule on every page</td><td data-l="Why">The profile page let “&amp;” through and refused accented letters, unlike registration</td><td data-l="Commit"><code>09788a3</code></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band" id="checks">
+<div class="wrap two">
+<div>
+<h2>How it was checked</h2>
+<p class="sub">Kept light, as the assignment scope asks: one end-to-end run per change, no test framework.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Check</th><th>Where</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td data-l="Check">End-to-end run of all six modules and three roles (62 checks)</td><td data-l="Where">Fresh local database and the live site</td><td data-l="Result"><span class="ok">All passed</span></td></tr>
+<tr><td data-l="Check">Rules for lists, sales feed, archive, purchase orders and reports (23 checks)</td><td data-l="Where">Local</td><td data-l="Result"><span class="ok">All passed</span></td></tr>
+<tr><td data-l="Check">Browser walk-through of the new popups (17 checks)</td><td data-l="Where">Real app in headless Edge</td><td data-l="Result"><span class="ok">All passed</span></td></tr>
+<tr><td data-l="Check">Type check and production build</td><td data-l="Where">Before every deploy</td><td data-l="Result"><span class="ok">Clean</span></td></tr>
+<tr><td data-l="Check">HTTPS, page, API and sign-in session</td><td data-l="Where">Live site after each deploy</td><td data-l="Result"><span class="ok">Passes</span></td></tr>
+<tr><td data-l="Check">Report insights read back from the database</td><td data-l="Where">Live server</td><td data-l="Result"><span class="ok">From Groq</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+<div>
+<h2>Where it runs</h2>
+<p class="sub">Amazon Web Services, Sydney region, about US$34 a month while running, on the account's credit.</p>
+<div class="flow">
+<div class="node"><b>Browser</b><span>Desktop, 1440 px</span></div><span class="arr" aria-hidden="true">→</span>
+<div class="node"><b>CloudFront</b><span>HTTPS front door</span></div><span class="arr" aria-hidden="true">→</span>
+<div class="node"><b>App server</b><span>EC2, Node.js and React</span></div><span class="arr" aria-hidden="true">→</span>
+<div class="node"><b>Database</b><span>RDS MySQL 8.4, private, 19 tables</span></div>
+</div>
+<p class="sub">A change goes from a commit to GitHub, then <code>npm run deploy</code> makes the server pull, build and restart it, and roll back by itself if anything fails. The live site starts empty: the first person to register becomes the business owner of a new company.</p>
+</div>
+</div>
+</section>
+
+<section class="band" id="open">
+<div class="wrap">
+<h2>Still open</h2>
+<p class="sub">None of these blocks a demonstration; the first two switch on the four amber lines.</p>
+<ul class="open">
+<li><b>Email server.</b> Add the mail settings (for example a Gmail address and app password) to the cloud settings, so passcodes are emailed instead of shown on screen. Until then anyone who can reach the site can register a company.</li>
+<li><b>Google sign-in.</b> Create a Google OAuth client and add its two values to the cloud settings to switch on Continue with Google.</li>
+<li><b>Groq key.</b> Regenerate it after the assignment, since it was shared in a chat, and replace it in the cloud settings.</li>
+</ul>
+<p class="meta">Prepared on 10 December 2026 from the feature checklist and the build record in the repository (FEATURE_GAP_ANALYSIS.md).</p>
+</div>
+</section>
+
+<script type="application/json" id="data">[{"n":1,"name":"USER","owner":"Pang Chun Sean","secs":[{"t":"A. Registration (the business owner)","items":["Register with name, email, password, confirm password, company name, business type, company address and company contact number","Register with a Google account (no passcode needed)","6-digit passcode sent to the email, with \"request a new passcode\"","Company code (YEO-####) created by the system","Message: Company account registered successfully"]},{"t":"B. Sign in","items":["The business owner and the administrator sign in with email and password","The business owner and the administrator sign in with Google","The general staff signs in on an enrolled device: pick name, enter 6-digit PIN","Enrol a device with the company code","Staff name list is hidden on a device that is not enrolled","Each role lands on its own dashboard","Sign out"]},{"t":"C. Lock, deactivated and password help","items":["The business owner is locked for 15 minutes after 3 wrong tries","The administrator and the general staff become \"Locked\" after 3 wrong tries","The business owner unlocks a locked account","A deactivated account cannot sign in","Forgot password: reset by email","Change own password (current password, new password)"]},{"t":"D. Staff accounts (the business owner only)","items":["Create the administrator: name, email, sign-in method, password, nationality, IC or passport number, gender, date of birth, phone number","Create the general staff: name, nationality, IC or passport number, gender, date of birth, phone number, position, 6-digit PIN (no email)","Malaysian = IC number; other nationality = passport number","View the staff list, search by name, filter by role and by status","View and edit a staff profile","Reset the PIN of the general staff","Deactivate and reactivate an account","Delete an account that has no records (otherwise only deactivate)"]},{"t":"E. Profile","items":["The business owner views and edits the company profile","Every role views their own profile","Delete or close the company account with the password and a confirmation"]},{"t":"F. Rules to check","items":["Name: 2 to 100 characters; letters, spaces and / @ ' . -","Email: 6 to 254 characters, not already registered, capital letters ignored","Password: 8 to 72 characters with uppercase, lowercase, number, special character","Phone and contact number: + and country code, 8 to 16 characters","IC: 12 digits, first 6 match the date of birth; passport: 6 to 9 characters","Age: at least 18 years old","PIN: exactly 6 digits","Every change to an account is saved in the audit log (never the password or PIN)"]}]},{"n":2,"name":"INGREDIENT","owner":"Lew Xiao Hui","secs":[{"t":"A. Categories and storage locations (created by the user, start empty)","items":["Add a category and a storage location","No duplicate names (capital letters ignored)","Rename, and delete only when no ingredient uses it","View both lists"]},{"t":"B. Ingredients","items":["Register: name, category, unit, quantity, minimum stock level, unit price, batch expiry date, supplier, storage location","First batch is created when the quantity is above zero","Expiry date can be left empty (no expiry)","Edit: name, category, minimum stock level, supplier, storage location","Unit cannot be changed once the ingredient is used","Remove an ingredient that was never used","Archive and restore (blocked while it has quantity or an active menu item uses it)","Archived ingredients are hidden from the list and from recipes"]},{"t":"C. Ingredient list","items":["Shows name, category, quantity, unit, minimum stock level, expiry status, location","Expiry status: Fresh, Expiring Soon (within 7 days), Expired","Search by name; filter by category, location, low stock, out of stock","View the batches of an ingredient","View the stock movement history of an ingredient"]},{"t":"D. Daily work","items":["Record restocking: ingredient, quantity received, expiry date","Record wastage: ingredient, batch, quantity, reason (8 reasons, \"Others\" needs a description)","Record a stock count: shows the system quantity, works out the difference, needs a reason","Every restock, wastage and count is saved as a stock movement that cannot be edited"]},{"t":"E. Alerts and automatic work","items":["Low stock alert when quantity is at or below the minimum level","Out of stock alert at zero","Expiry alert 7 days before","Oldest expiry is used first; expired batches are skipped","Recipe units are converted (g to kg, ml to L)","Menu availability updates when a quantity changes"]},{"t":"F. Rules to check","items":["Name: 2 to 100 characters, no duplicates","Quantity: 0 or above, up to 3 decimal places","Minimum stock level: more than 0","Unit price: 0.01 to 99,999.99","Expiry date: must be a future date when entered","Wastage quantity cannot be more than what is left in the batch","Every change to an ingredient is saved in the audit log"]}]},{"n":3,"name":"MENU","owner":"Yeoh Zhi Xiang","secs":[{"t":"A. Menu categories (created by the user)","items":["Add, rename, view; delete only when no menu item uses it","No duplicate names"]},{"t":"B. Menu items","items":["Add: name, category, selling price (before tax)","Edit: name, category, selling price (past orders keep their old price)","Remove a menu item that was never ordered","Archive and restore (archived items are hidden and cannot be ordered)"]},{"t":"C. Recipe","items":["Add a recipe line: ingredient, quantity per serving, unit","Edit and remove a recipe line","Only active ingredients can be picked; each ingredient once","At most 30 ingredients in one recipe","Recipe unit must be convertible to the ingredient's unit"]},{"t":"D. Menu list","items":["Shows name, category, selling price, availability","Search by name; filter by category and by availability","Ingredient breakdown: each ingredient, quantity per serving, quantity on hand","Shows which ingredient is not enough when an item is Unavailable"]},{"t":"E. Availability (automatic)","items":["Unavailable when there is no recipe line","Unavailable when any ingredient is not enough for one serving","Available again when every ingredient is enough","Updates whenever an ingredient quantity changes"]},{"t":"F. Rules to check","items":["Name: 2 to 100 characters, no duplicates","Selling price: more than 0, up to 2 decimal places","Quantity per serving: more than 0, up to 3 decimal places","Every change to a menu item or recipe is saved in the audit log"]}]},{"n":4,"name":"ORDER","owner":"Pang Chun Sean","secs":[{"t":"A. Orders come in by SQL (no \"record new order\" button)","items":["Accepts order number, date and time, menu item, quantity, unit price","Rejects: duplicate order number, menu item missing, archived or unavailable, quantity not 1 to 999, future date, not enough ingredients","Works out the total amount (before tax)","New order starts as \"Processing\"","Deducts the ingredients by recipe and saves a stock movement for each","Updates menu availability"]},{"t":"B. Order history","items":["Shows order number, date and time, total amount, status","Five statuses: Processing, Completed, Edited, Voided, Archived","Search by order number; filter by date range and by status","Order details: items, quantity, unit price, ingredients deducted","Daily sales record: number of orders and total sales for a chosen date","Set a Processing order to Completed"]},{"t":"C. Edit an order (the business owner or the administrator)","items":["Change the menu item or quantity, with a reason","Old ingredients are returned first, then the new ones are deducted","Total is worked out again; status becomes \"Edited\"","A voided order cannot be edited","If the edit fails, the original order stays unchanged"]},{"t":"D. Void an order (the business owner or the administrator)","items":["Needs a reason and a confirmation","Ingredients are returned only if the order was still Processing","Status becomes \"Voided\"; the record is kept","Voided orders are left out of the reports"]},{"t":"E. Archive an order","items":["Archive a Completed, Edited or Voided order"]},{"t":"F. Rules to check","items":["Order number format: ORD and 6 digits","Reason is required for edit and void","Every edit and void is saved in the audit log"]}]},{"n":5,"name":"SUPPLIER","owner":"Lew Xiao Hui","secs":[{"t":"A. Suppliers","items":["Add: company name, contact person, phone number, email, lead time (days), payment terms","Edit the same details","View the supplier directory; search by name","View the ingredients linked to a supplier, with unit price","Remove a supplier that was never used","Archive and restore (blocked while a purchase order is in progress)"]},{"t":"B. Purchase orders: create","items":["Draft purchase order is created automatically when an ingredient is low","Low ingredients are grouped by supplier into one draft","The administrator creates a purchase order by hand","Purchase order number is unique (PO and 6 digits)","Total amount is worked out from quantity and unit price","Shows how each suggested quantity was calculated","The administrator edits a Draft or Rejected purchase order"]},{"t":"C. Purchase orders: approval","items":["The administrator submits it: status \"Awaiting Approval\"","The business owner approves: status \"Approved\"","The business owner rejects with a reason: status \"Rejected\"","Cancel with a reason, any time before it is received: status \"Cancelled\""]},{"t":"D. Purchase orders: receive","items":["Record goods received: quantity received and expiry date for each line","Received quantity cannot be more than ordered","Creates a batch, adds to the ingredient quantity, saves a stock movement","Updates the ingredient's unit price","Status becomes \"Received\" (one delivery only)"]},{"t":"E. Purchase order list","items":["Shows number, supplier, date, total amount, status","Six statuses: Draft, Awaiting Approval, Approved, Rejected, Received, Cancelled","Filter by status and by supplier","Details: each ingredient, quantity ordered, quantity received, unit price"]},{"t":"F. Rules to check","items":["Supplier name: no duplicates","Contact person: letters, spaces and / @ ' . -","Phone: + and country code, 8 to 16 characters","Email: correct format","Lead time: whole number, 0 to 90 days","Order quantity and unit price: more than 0","Expiry date: must be a future date","Every change to a supplier or purchase order is saved in the audit log"]}]},{"n":6,"name":"REPORT","owner":"Yeoh Zhi Xiang","secs":[{"t":"A. Three report types","items":["Business Performance: number of orders, quantity sold per menu item, share of each menu category, total sales","Inventory Health: opening quantity, in, out and closing quantity per ingredient, and the quantity used by orders","Wastage Exceptions: wasted quantity per ingredient, by reason"]},{"t":"B. How reports are made","items":["Weekly, monthly and yearly reports are generated by the system automatically","The business owner generates a date range report (type, start date, end date)","Figures come from the stock movements and the orders","Each report has a chart","Each report has a trend insight written by the AI service","A template insight is used when the AI service does not answer","Saved with the date it was generated"]},{"t":"C. Using reports","items":["View the report list: type, period, generated date","Filter by report type and by generated date","Open a report: figures, chart, trend insight, remarks","Export as PDF","The business owner adds remarks","Reports are never deleted or archived"]},{"t":"D. Rules to check","items":["Start date and end date are required","End date not earlier than start date, and not in the future","Date range not longer than 366 days","\"No data for the selected period\" when nothing is found","Remarks: not more than 500 characters"]}]},{"n":7,"name":"ACROSS ALL","owner":"","secs":[{"t":"","items":["Every error message is shown under the field, in the exact words of the requirements","Every successful message is shown after the action is saved","A confirmation prompt appears before delete, archive, void and cancel","\"No ... found\" message when a search or filter returns nothing","Each role only sees and does what it is allowed to","The audit log records who changed what, when, with old and new values"]}]}]</script>
+<script>
+{
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const NAMES = { USER: 'User', INGREDIENT: 'Ingredient', MENU: 'Menu', ORDER: 'Order', SUPPLIER: 'Supplier', REPORT: 'Report', 'ACROSS ALL': 'Across all modules' };
+  const WAIT = [
+    ['Register with a Google account', 'Built. It switches on once Google sign-in credentials are in the cloud settings.'],
+    ['6-digit passcode sent to the email', 'Built. Until an email server is set, the passcode is shown on screen instead of emailed.'],
+    ['The business owner and the administrator sign in with Google', 'Built. It switches on once Google sign-in credentials are in the cloud settings.'],
+    ['Forgot password: reset by email', 'Built. Until an email server is set, the reset code is shown on screen.'],
+  ];
+  const note = t => (WAIT.find(([k]) => t.startsWith(k)) || [, ''])[1];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const count = m => m.secs.reduce((a, s) => a + s.items.length, 0);
+
+  // the picture: one row per module, a square per checklist line, grouped by section
+  const grid = document.getElementById('grid');
+  grid.innerHTML = D.map((m, mi) => `<div class="row"><div class="lab"><b>${esc(NAMES[m.name] || m.name)}</b><em>${count(m)} of ${count(m)}</em><span>${esc(m.owner || 'Shared rules')}</span></div><div class="groups">${
+    m.secs.map((s, si) => `<div class="grp"><div class="cells">${
+      s.items.map((t, ii) => `<i class="c${note(t) ? ' w' : ''}" data-k="${mi}.${si}.${ii}"></i>`).join('')
+    }</div>${s.t ? `<span class="sl">${esc(s.t.charAt(0))}</span>` : ''}</div>`).join('')
+  }</div></div>`).join('');
+
+  // the caption under the grid names the line under the pointer
+  const cap = document.getElementById('cap');
+  let last = null;
+  grid.addEventListener('mouseover', e => {
+    const c = e.target.closest('.c');
+    if (!c || c === last) return;
+    if (last) last.classList.remove('on');
+    last = c; c.classList.add('on');
+    const [mi, si, ii] = c.dataset.k.split('.').map(Number);
+    const m = D[mi], s = m.secs[si], t = s.items[ii];
+    cap.innerHTML = `<b>${esc(NAMES[m.name] || m.name)}${s.t ? ' · ' + esc(s.t) : ''}</b><br>${esc(t)}${note(t) ? ' · ' + esc(note(t)) : ' · Built and working on the live site.'}`;
+  });
+
+  // each module panel gets its full list of lines, ticked
+  for (const p of document.querySelectorAll('.panel[data-m]')) {
+    const m = D.find(x => x.n === Number(p.dataset.m));
+    if (!m) continue;
+    const d = document.createElement('details');
+    d.innerHTML = `<summary>All ${count(m)} checklist lines</summary><div class="tl">${
+      m.secs.map(s => `${s.t ? `<h4>${esc(s.t)}</h4>` : ''}<ul>${
+        s.items.map(t => `<li${note(t) ? ' class="w"' : ''}>${esc(t)}${note(t) ? `<small>${esc(note(t))}</small>` : ''}</li>`).join('')
+      }</ul>`).join('')
+    }</div>`;
+    p.appendChild(d);
+  }
+}
+</script>
+</body>
+</html>
