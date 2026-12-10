@@ -1,11 +1,13 @@
 // Draft purchase orders made by the system: when an active ingredient is at or below its minimum stock level
 // and isn't already on an open purchase order, it is added to its supplier's open draft (or a new draft is made),
-// so the low ingredients of one supplier are grouped into one draft. The quantity brings stock back to twice the
-// minimum (shared/suppliers.ts shows the working). Someone still checks the draft and submits it for approval.
+// so the low ingredients of one supplier are grouped into one draft. The quantity covers the usage forecast over the
+// supplier's lead time + 7 days with a safety buffer, less the stock, and is never under twice the minimum less the stock
+// (server/forecast.ts; shared/suppliers.ts shows the working). Someone still checks the draft and submits it for approval.
 import type { PoolConnection } from 'mysql2/promise';
 import { nextId, logAudit, recordId, r2, r3, systemActor, Person } from './db';
 import { Purchase_Order, columnErrors, today, dateOf } from '../shared/schemas';
-import { suggestedQty } from '../shared/suppliers';
+import { suggest } from '../shared/forecast';
+import { forecastsOf } from './forecast';
 import { MAX_QTY, MAX_PO_LINES, MAX_PO_TOTAL, type PoStatus } from '../shared/codes';
 import { notify } from './notify';
 
@@ -63,7 +65,10 @@ export async function draftForLow(conn: PoolConnection, ingredientId: string) {
   if (onOrder) return;
 
   const system = systemActor(i.company);
-  const qty = r3(Math.min(MAX_QTY, suggestedQty(Number(i.stock), Number(i.min))));
+  // the forecast quantity: the supplier's lead time + 7 days of cover (the kept forecast, or the weekday average at once;
+  // never waits for ARIMA)
+  const forecast = (await forecastsOf([i.id])).get(i.id) ?? null;
+  const qty = r3(Math.min(MAX_QTY, suggest(forecast, Number(i.stock), Number(i.min), Number(i.leadDays)).qty));
   const lineTotal = qty * Number(i.price);
   if (lineTotal > MAX_PO_TOTAL) return;
   // the supplier's open draft, if it still has room for one more line within the PO total limit
