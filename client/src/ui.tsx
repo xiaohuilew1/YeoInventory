@@ -167,13 +167,15 @@ export function useToast(ms = 2400) {
 
 // ---------- small components ----------
 
-// a labelled field with its red error line underneath
-export function Field({ id, label, error, icon, children }: { id?: string; label: string; error?: string; icon?: boolean; children: ReactNode }) {
+// a labelled field with its red error line underneath (and `after` that line, a hint that belongs below the error)
+export function Field({ id, label, error, icon, after, children }:
+  { id?: string; label: string; error?: string; icon?: boolean; after?: ReactNode; children: ReactNode }) {
   return (
     <div className={'f' + (error ? ' invalid' : '')}>
       <label htmlFor={id}>{label}</label>
       {children}
       <p className="ferr">{icon && <Icon d="M8 14A6 6 0 108 2a6 6 0 000 12zM8 5v3.5M8 11v.2" size={12} w={1.5} />}{error}</p>
+      {after}
     </div>
   );
 }

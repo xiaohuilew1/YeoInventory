@@ -562,9 +562,13 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
   // the unit list, filtered by what has been typed
   const q = f.aUnit.trim().toLowerCase();
   const unitHits = unitGroups.map(([group, list]) => [group, list.filter(u => u.toLowerCase().includes(q))] as const).filter(([, list]) => list.length);
-  const listLink = (n: 'cats' | 'locs', text: string) => (
-    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); lists.open(n); }}>{text}</a></p>
-  );
+  // under an empty Category / Storage location: "Add a category first" (the field's red error once it shows), then
+  // the underlined "Manage categories" link on its own row
+  const listHint = (n: 'cats' | 'locs', id: string, first: string, link: string) => (<>
+    {!err(id) && <p className="micro">{first}</p>}
+    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: 3 }}
+      onClick={e => { e.preventDefault(); lists.open(n); }}>{link}</a></p>
+  </>);
 
   return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
@@ -578,12 +582,12 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
             <input className="fld" type="text" maxLength={100} placeholder="e.g. Basmati rice" {...bind('aName')} />
           </Field>
           <div className="frow">
-            <Field id="aCat" label="Category" error={err('aCat')}>
+            <Field id="aCat" label="Category" error={err('aCat')}
+              after={!data.categories.length && listHint('cats', 'aCat', 'Add a category first', 'Manage categories')}>
               <select className="fld" {...bind('aCat')} disabled={!data.categories.length}>
                 <option value="" disabled hidden>{data.categories.length ? 'Select a category' : 'No categories yet'}</option>
                 {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
               </select>
-              {!data.categories.length && listLink('cats', 'Add a category first · Manage categories')}
             </Field>
             <Field id="aUnit" label="Unit of measure" error={err('aUnit')}>
               {g?.unitLocked ? <>
@@ -643,12 +647,12 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
                 </>
               )}
             </Field>
-            <Field id="aLoc" label="Storage location" error={err('aLoc')}>
+            <Field id="aLoc" label="Storage location" error={err('aLoc')}
+              after={!data.locations.length && listHint('locs', 'aLoc', 'Add a storage location first', 'Manage locations')}>
               <select className="fld" {...bind('aLoc')} disabled={!data.locations.length}>
                 <option value="" disabled hidden>{data.locations.length ? 'Select a location' : 'No locations yet'}</option>
                 {data.locations.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
               </select>
-              {!data.locations.length && listLink('locs', 'Add a storage location first · Manage locations')}
             </Field>
           </div>
           <div className="mfoot">

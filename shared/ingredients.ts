@@ -85,9 +85,9 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
   if (!e.aName && ctx.names.some(n => sameName(n, get(f, 'aName')))) e.aName = 'This ingredient is already in your inventory';
 
   // category and storage location: one of the company's own (added under Manage categories / locations)
-  if (!ctx.categories.length) e.aCat = 'Add a category first · Manage categories';
+  if (!ctx.categories.length) e.aCat = 'Add a category first';
   else if (!ctx.categories.includes(get(f, 'aCat'))) e.aCat = 'Choose a category';
-  if (!ctx.locations.length) e.aLoc = 'Add a storage location first · Manage locations';
+  if (!ctx.locations.length) e.aLoc = 'Add a storage location first';
   else if (!ctx.locations.includes(get(f, 'aLoc'))) e.aLoc = 'Choose a storage location';
 
   // unit: one from the list, and fixed once the ingredient is used (batches, recipes or purchase orders)
