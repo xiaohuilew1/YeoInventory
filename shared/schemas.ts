@@ -424,8 +424,8 @@ export const Menu_Item = z.object({
   }),
   Category: text({ required: 'Choose a category', max: [50, 'Choose a category'] }),
   Selling_Price: unitPrice({
-    required: 'Selling price is required', numeric: 'Enter the price in numbers only', above0: 'Price must be above RM 0',
-    range: 'Enter a price between RM 0.01 and RM 99,999.99',
+    required: 'Selling price is required', numeric: 'Selling price must be a numeric value', above0: 'Selling price must be above RM 0',
+    range: 'Selling price must be between RM 0.01 and RM 99,999.99',
   }),
   Availability_Status: z.enum(AVAILABILITY),
   Status: z.enum(RECORD_STATUS),

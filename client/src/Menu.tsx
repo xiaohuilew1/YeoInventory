@@ -7,6 +7,7 @@ import { User, manages } from './api';
 import { call, rm, useModal, useLeave, changed, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditTimeline, Toast, Category, Layer, layerOpen, typed, type Guard } from './ui';
 import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
 import { Form, hasErrors, cleanText } from '../../shared/validate';
+import { plainNumber } from '../../shared/schemas';
 import { fmtQty } from '../../shared/ingredients';
 import {
   RecipeLine, MenuIngredient, availability, dishCost, marginOf, needed, isLacking,
@@ -515,7 +516,7 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
 
   // the live cost and margin under the recipe
   const total = dishCost(rows, ings);
-  const price = parseFloat(f.ePrice);
+  const price = plainNumber(f.ePrice) ? Number(f.ePrice) : NaN;   // the box takes any text; only a number shows a margin
   const margin = marginOf(price, total);
   const showMargin = price > 0 && completeLines(rows).length > 0;
 
@@ -542,7 +543,7 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
             )}
           </Field>
           <Field id="ePrice" label="Selling price (RM)" error={err('ePrice')}>
-            <input className="fld nospin" id="ePrice" type="number" min="0" step="0.10" placeholder="0.00" value={f.ePrice}
+            <input className="fld" id="ePrice" type="text" inputMode="decimal" autoComplete="off" placeholder="0.00" value={f.ePrice}
               onChange={e => set('ePrice', typed(e.target, true))} onBlur={() => { set('ePrice', cleanDish(f).ePrice); setTouched(t => ({ ...t, ePrice: true })); }} />
           </Field>
         </div>
