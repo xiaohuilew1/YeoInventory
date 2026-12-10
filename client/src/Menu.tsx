@@ -576,7 +576,7 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
                       </button>
                     </div>
                   </div>
-                  <input className="fld qty" type="number" min="0" step="any" placeholder="Qty" aria-label="Quantity per serving" value={r.qty}
+                  <input className="fld qty" type="text" inputMode="decimal" autoComplete="off" placeholder="Qty" aria-label="Quantity per serving" value={r.qty}
                     onChange={e => setRow(i, { qty: typed(e.target, true) })} />
                   {ing ? <>
                     {units.length > 1

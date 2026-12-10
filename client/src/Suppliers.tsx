@@ -531,8 +531,8 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
                     {mine.filter(i => i.id === r.ingredientId || !taken.includes(i.id)).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
                     {r.ingredientId && !g && <option value={r.ingredientId}>No longer active</option>}
                   </select>
-                  <input className="fld num" type="number" min="0" step="0.001" placeholder={`Qty${g ? ` (${g.unit})` : ''}`} aria-label="Quantity ordered" value={r.qty} onChange={e => setRow(k, { qty: e.target.value })} />
-                  <input className="fld num" type="number" min="0" step="0.01" placeholder="RM / unit" aria-label="Unit price (RM)" value={r.price} onChange={e => setRow(k, { price: e.target.value })} />
+                  <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder={`Qty${g ? ` (${g.unit})` : ''}`} aria-label="Quantity ordered" value={r.qty} onChange={e => setRow(k, { qty: typed(e.target, true) })} />
+                  <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder="RM / unit" aria-label="Unit price (RM)" value={r.price} onChange={e => setRow(k, { price: typed(e.target, true) })} />
                   <span className="amt num">{rm(Number(r.qty) * Number(r.price) || 0)}</span>
                   <button type="button" className="ibtn del" aria-label="Remove line" onClick={() => { setRows(rs => rs.filter((_, i) => i !== k)); setErrors({}); }}><Icon d={P.x} size={12} w={1.6} /></button>
                 </div>
