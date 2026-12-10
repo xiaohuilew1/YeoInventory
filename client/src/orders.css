@@ -186,7 +186,7 @@ tr.voided td:last-child,tr.voided td:nth-child(6){opacity:1}
 .athead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .athead h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
 .asub2{font-size:11px;color:var(--ink3)}
-.tl{margin-top:16px;max-width:760px}
+.tl{margin-top:16px}
 .tlrow{position:relative;display:flex;align-items:flex-start;gap:14px;padding-bottom:18px}
 .tlrow::before{content:"";position:absolute;left:15px;top:38px;bottom:-2px;width:2px;background:var(--hair)}
 .tlrow:last-child{padding-bottom:0}
