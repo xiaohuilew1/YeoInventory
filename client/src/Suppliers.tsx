@@ -471,9 +471,15 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
   saved: (title: string, body: string) => void; addSupplier: () => void;
 }) {
   const p = editing;
-  const [supplierId, setSupplierId] = useState(p?.supplierId ?? '');
-  const [expected, setExpected] = useState(p?.expected ?? '');
-  const [rows, setRows] = useState<Row[]>(p ? p.lines.map(l => ({ ingredientId: l.ingredientId, qty: String(l.qty), price: Number(l.price).toFixed(2) })) : []);
+  // a line for an ingredient: the suggested quantity when it is low, and the last price
+  const rowFor = (g: Ing): Row => ({ ingredientId: g.id, qty: g.stock <= g.min ? String(g.suggestion?.qty ?? suggestedQty(g.stock, g.min)) : '', price: Number(g.price).toFixed(2) });
+  const lowRows = (supplierId: string) => ingredients.filter(i => i.supplierId === supplierId && i.stock <= i.min).map(rowFor);
+  // a new PO starts on the first active supplier A to Z, with its low ingredients and its delivery date
+  const first = p ? undefined : suppliers[0];
+  const [supplierId, setSupplierId] = useState(p?.supplierId ?? first?.id ?? '');
+  const [expected, setExpected] = useState(p?.expected ?? (first ? plusDays(first.leadTime) : ''));
+  const [rows, setRows] = useState<Row[]>(p ? p.lines.map(l => ({ ingredientId: l.ingredientId, qty: String(l.qty), price: Number(l.price).toFixed(2) }))
+    : first ? lowRows(first.id) : []);
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
 
@@ -486,8 +492,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     setSupplierId(id);
     const s = suppliers.find(x => x.id === id);
     setExpected(s ? plusDays(s.leadTime) : '');
-    const low = ingredients.filter(i => i.supplierId === id && i.stock <= i.min);
-    setRows(low.map(i => ({ ingredientId: i.id, qty: String(i.suggestion?.qty ?? suggestedQty(i.stock, i.min)), price: Number(i.price).toFixed(2) })));
+    setRows(lowRows(id));
     setErrors({});
   }
 
@@ -497,8 +502,11 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
   }
   function pickIngredient(k: number, id: string) {
     const g = ingOf(id);
-    setRow(k, { ingredientId: id, price: g ? Number(g.price).toFixed(2) : '', qty: g && g.stock <= g.min ? String(g.suggestion?.qty ?? suggestedQty(g.stock, g.min)) : '' });
+    setRow(k, g ? rowFor(g) : { ingredientId: id, price: '', qty: '' });
   }
+  // "+ Add item": a line for the supplier's first ingredient that isn't on the PO yet (none left: the button is disabled)
+  const left = mine.filter(i => !rows.some(r => r.ingredientId === i.id));
+  const addRow = () => { if (left.length) setRows([...rows, rowFor(left[0])]); };
 
   // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date
   function check() {
@@ -540,7 +548,6 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
           <Field id="poSupplier" label="Supplier" error={errors.poSupplier}>
             {p ? <input className="fld" id="poSupplier" value={p.supplier} disabled /> : suppliers.length ? (
               <select className="fld" id="poSupplier" value={supplierId} onChange={e => pickSupplier(e.target.value)}>
-                <option value="" disabled hidden>Select a supplier</option>
                 {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             ) : <>
@@ -565,7 +572,6 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
                 <div className="poline">
                   <select className="fld" aria-label="Ingredient" value={r.ingredientId} onChange={e => pickIngredient(k, e.target.value)}
                     style={errors['line' + k] ? { borderColor: 'var(--red)' } : undefined}>
-                    <option value="" disabled hidden>Select an ingredient</option>
                     {mine.filter(i => i.id === r.ingredientId || !taken.includes(i.id)).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
                     {r.ingredientId && !g && <option value={r.ingredientId}>No longer active</option>}
                   </select>
@@ -579,8 +585,8 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
               </div>
             );
           })}
-          {!!supplierId && mine.length > rows.length && (
-            <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} onClick={() => setRows([...rows, { ingredientId: '', qty: '', price: '' }])}>+ Add item</button>
+          {!!supplierId && (
+            <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} disabled={!left.length} onClick={addRow}>+ Add item</button>
           )}
           <p className="ferr" style={errors.poLines ? { display: 'block' } : undefined}>{errors.poLines}</p>
         </div>

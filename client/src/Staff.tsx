@@ -277,10 +277,12 @@ function StaffModal({ editing, team, code, close, toast, saved }: {
 }) {
   const x = editing;
   const phone = x ? splitPhone(x.phone) : { iso: 'MY', national: '' };
+  // a new account starts as general staff (the least access), the first position (Cashier), Malaysian and the first
+  // gender; an edit shows what is saved
   const [f, setF] = useState<Form>({
-    sRole: x?.kind === 'own' ? '' : x?.kind ?? '', sPos: x?.pos ?? '', sPosOth: x?.posName ?? '', sMethod: x?.method ?? 'Password', sStatus: x?.st ?? 'Active',
+    sRole: x ? (x.kind === 'own' ? '' : x.kind) : 'gs', sPos: x?.pos ?? positions[0], sPosOth: x?.posName ?? '', sMethod: x?.method ?? 'Password', sStatus: x?.st ?? 'Active',
     sName: x?.name ?? '', sEmail: x?.email ?? '', sCountry: phone.iso, sPhoneNum: phone.national,
-    sIc: x?.idNo ?? '', sDob: x?.dob ?? '', sGender: x?.gender ?? '', sNat: x?.nat ?? 'MYS', sPin: '', sPw: '',
+    sIc: x?.idNo ?? '', sDob: x?.dob ?? '', sGender: x?.gender ?? 'M', sNat: x?.nat ?? 'MYS', sPin: '', sPw: '',
   });
   const [shown, setShown] = useState<Record<string, boolean>>({});   // fields whose check is showing
   const [serverErrors, setServerErrors] = useState<Form>({});
@@ -396,12 +398,11 @@ function StaffModal({ editing, team, code, close, toast, saved }: {
         <div className="frow" style={{ marginTop: -14 }}>
           <div className={cls('fRole')}><label htmlFor="sRole">Account type</label>
             <select className="fld" id="sRole" value={f.sRole} disabled={!!x} onChange={e => { set('sRole', e.target.value); show('fRole'); }}>
-              <option value="">Choose…</option><option value="adm">Administrator</option><option value="gs">General staff</option>
+              <option value="adm">Administrator</option><option value="gs">General staff</option>
             </select>
             <p className="ferr">{err('fRole')}</p></div>
           <div className={cls('fPos')} hidden={kind !== 'gs'}><label htmlFor="sPos">Position</label>
             <select className="fld" id="sPos" value={f.sPos} onChange={e => { set('sPos', e.target.value, 'fPos'); show('fPos'); if (e.target.value === 'oth') setTimeout(() => document.getElementById('sPosOth')?.focus(), 0); }}>
-              <option value="">Choose…</option>
               {positions.map(p => <option key={p} value={p}>{p}</option>)}
               <option value="oth">Others</option>
             </select>
@@ -456,7 +457,6 @@ function StaffModal({ editing, team, code, close, toast, saved }: {
         <div className="frow">
           <div className={cls('fNat')}><label htmlFor="sNat">Nationality</label>
             <select className="fld" id="sNat" value={f.sNat} onChange={e => { set('sNat', e.target.value, 'fNat'); show('fNat'); if (f.sIc) show('fIc'); }}>
-              <option value="">Choose…</option>
               {nationalities.map(n => <option key={n.code} value={n.code}>{n.name}</option>)}
             </select>
             <p className="ferr">{err('fNat')}</p></div>
@@ -471,7 +471,6 @@ function StaffModal({ editing, team, code, close, toast, saved }: {
             <p className="ferr">{err('fDob')}</p></div>
           <div className={cls('fGender')}><label htmlFor="sGender">Gender</label>
             <select className="fld" id="sGender" value={f.sGender} onChange={e => { set('sGender', e.target.value, 'fGender'); show('fGender'); }}>
-              <option value="">Choose…</option>
               {(['M', 'F'] as const).map(g => <option key={g} value={g}>{label(GENDER, g)}</option>)}
             </select>
             <p className="ferr">{err('fGender')}</p></div>

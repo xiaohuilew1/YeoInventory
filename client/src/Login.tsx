@@ -16,9 +16,10 @@ type Step = 'auth' | 'reg' | 'otp' | 'votp' | 'company' | 'enroll' | 'forgot' | 
 type Staff = { id: string; name: string; role: string }; // General_Staff: GS0001 …, role = Position
 type Device = { company: { name: string; code: string }; staff: Staff[] };
 
+// a new company's business type starts as Mamak restaurant ("Others…" lets the owner type another)
 const EMPTY_FORM: Form = {
   siEmail: '', siPass: '', rgName: '', rgEmail: '', rgPass: '', rgPass2: '',
-  cpName: '', cpType: '', cpTypeNew: '', cpCountry: 'MY', cpPhone: '', cpAddr: '',
+  cpName: '', cpType: 'Mamak restaurant', cpTypeNew: '', cpCountry: 'MY', cpPhone: '', cpAddr: '',
   fgEmail: '', fgNew: '', fgNew2: '', ccode: '',
 };
 const WRONG_CODE = 'That code didn’t match. Check the newest email and try again.';
@@ -633,7 +634,6 @@ export default function Login() {
                 <Field id="cpType" label="Business type" error={errors.cpType}>
                   <select className="fld" {...bind('cpType')}
                     onChange={e => { change('cpType', e.target.value); if (e.target.value === '__new') setTimeout(() => focus('#cpTypeNew'), 0); }}>
-                    <option value="" disabled hidden>Select a business type</option>
                     {businessTypes.map(t => <option key={t}>{t}</option>)}
                     <option value="__new">Others…</option>
                   </select>

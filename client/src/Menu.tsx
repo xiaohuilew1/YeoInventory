@@ -416,10 +416,11 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
   const d = editing;
   const sub = useModal<'cats' | 'ing'>();                          // a popup over this one: menu categories or a new ingredient
   const [newFor, setNewFor] = useState({ row: -1, name: '' });      // the recipe line a new ingredient goes into (-1: a new line)
-  // how the form opened: leaving asks first once anything differs from it
+  // how the form opened (a new menu item starts with the first category A to Z): leaving asks first once anything
+  // differs from it
   const [start] = useState<Form>(() => ({
     eName: d?.name ?? '',
-    eCat: d ? d.category : data.categories.length === 1 ? data.categories[0].name : '',
+    eCat: d ? d.category : data.categories[0]?.name ?? '',
     ePrice: d ? d.price.toFixed(2) : '',
   }));
   const [startRows] = useState<Row[]>(() => (d

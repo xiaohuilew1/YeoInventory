@@ -425,7 +425,8 @@ export default function Ingredients({ me }: { me: User }) {
 
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
-        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
+        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast}
+          category={filter.cat !== 'all' ? filter.cat : ''} />}
         {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} reload={load} />}
         {modal.name === 'cats' && (
           <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
@@ -497,22 +498,22 @@ const ADD_FIELDS = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', '
 const allTouched = () => Object.fromEntries(ADD_FIELDS.map(k => [k, true]));
 
 // Also used over the Menu page's menu item popup (name: the ingredient typed there; keepPage: links that would
-// leave the page open in a new tab instead, so nothing typed in the popup underneath is lost).
-// Manage categories / locations open over this form, which keeps what was typed.
+// leave the page open in a new tab instead, so nothing typed in the popup underneath is lost; category: the category the
+// list is filtered by, if it is). Manage categories / locations open over this form, which keeps what was typed.
 // guard: the modal's (useModal), so its Escape key and a click outside ask before unsaved changes are lost.
-export function IngredientModal({ data, editing, close, guard, saved, reload, toast, name = '', keepPage = false }: {
+export function IngredientModal({ data, editing, close, guard, saved, reload, toast, name = '', keepPage = false, category = '' }: {
   data: Data; editing: Ingredient | null; close: () => void; guard?: Guard; saved: (msg: string, added?: AddedIngredient) => void;
-  reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean;
+  reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean; category?: string;
 }) {
   const g = editing;
   const lists = useModal<'cats' | 'locs'>();
-  // how the form opened (a company's only category or location is already chosen): leaving asks first once
-  // anything differs from it
-  const only = (l: Category[]) => (l.length === 1 ? l[0].name : '');
+  // how the form opened: a new ingredient starts with the first category, active supplier and location A to Z (the
+  // category the list is filtered by, when it is); leaving asks first once anything differs from it
+  const first = (l: { name: string }[]) => l[0]?.name ?? '';
   const [start] = useState<Form>(() => ({
-    aName: g?.name ?? name, aCat: g?.category ?? only(data.categories), aUnit: g?.unit ?? '',
-    aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
-    aSup: g?.supplier ?? '', aLoc: g?.location ?? only(data.locations),
+    aName: g?.name ?? name, aCat: g?.category ?? (data.categories.some(c => c.name === category) ? category : first(data.categories)),
+    aUnit: g?.unit ?? '', aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
+    aSup: g?.supplier ?? first(data.suppliers), aLoc: g?.location ?? first(data.locations),
   }));
   const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>(g ? allTouched() : {});
@@ -701,9 +702,10 @@ function arriving(expected: string) {
 
 function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => void; saved: (msg: string) => void; reload: () => void }) {
   const [mode, setMode] = useState<Mode>('in');
-  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included).
-  // adjPo: the approved purchase order this delivery is received against ("Receive now"; empty: a delivery by hand)
-  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: '', adjOther: '', adjNote: '', adjPo: '', cntQty: '', cntReason: '' });
+  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included) and the first
+  // reason, Expired. adjPo: the approved purchase order this delivery is received against ("Receive now"; empty: a
+  // delivery by hand)
+  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: removeReasons[0], adjOther: '', adjNote: '', adjPo: '', cntQty: '', cntReason: '' });
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
   const { typesPast, pastesPast, edited } = useLimit(NOTE_MAX);
@@ -857,7 +859,6 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
           <Field id="adjReason" label="Reason" error={errors.adjReason || errors.adjOther}>
             <select className="fld" id="adjReason" value={f.adjReason}
               onChange={e => { set('adjReason', e.target.value); if (e.target.value === 'Others') setTimeout(() => document.getElementById('adjOther')?.focus(), 0); }}>
-              <option value="">Select a reason…</option>
               {removeReasons.map(r => <option key={r}>{r}</option>)}
             </select>
             <div className="oline" hidden={f.adjReason !== 'Others'}>
