@@ -6,6 +6,7 @@ import type { CSSProperties } from 'react';
 import { User, manages } from './api';
 import { call, rm, useModal, useLeave, changed, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditTimeline, Toast, Category, Layer, layerOpen, typed, type Guard } from './ui';
 import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
+import { Combo } from './Combo';
 import { Form, hasErrors, cleanText } from '../../shared/validate';
 import { plainNumber } from '../../shared/schemas';
 import { fmtQty } from '../../shared/ingredients';
@@ -19,6 +20,8 @@ type Dish = { id: string; name: string; price: number; available: boolean; archi
 type Ing = MenuIngredient & { onHand: number };   // stock = usable (not expired), onHand = everything in stock
 type Data = { dishes: Dish[]; categories: Category[]; ingredients: Ing[] };
 type Ings = Record<string, Ing>;
+// an underlined link under a field or in a search list (as on the Ingredients form)
+const LINK: CSSProperties = { color: 'var(--ink)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: 3 };
 
 // call the menu API
 const send = (method: string, path: string, body?: object) => call('/api/menu', method, path, body);
@@ -532,15 +535,14 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
             onChange={e => set('eName', typed(e.target))} onBlur={() => { set('eName', cleanDish(f).eName); setTouched(t => ({ ...t, eName: true })); }} />
         </Field>
         <div className="frow">
-          <Field id="eCat" label="Category" error={err('eCat')}>
-            <select className="fld" id="eCat" value={f.eCat} disabled={!data.categories.length}
-              onChange={e => set('eCat', e.target.value)} onBlur={() => setTouched(t => ({ ...t, eCat: true }))}>
-              <option value="" disabled hidden>{data.categories.length ? 'Select a category' : 'No categories yet'}</option>
-              {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-            </select>
-            {!data.categories.length && (
-              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); sub.open('cats'); }}>Add a category first · Manage categories</a></p>
-            )}
+          <Field id="eCat" label="Category" error={err('eCat')} after={!data.categories.length && <>
+            {!err('eCat') && <p className="micro">Add a category first</p>}
+            <p className="micro"><a href="#" style={LINK} onClick={e => { e.preventDefault(); sub.open('cats'); }}>Manage categories</a></p>
+          </>}>
+            <Combo id="eCat" value={f.eCat} set={v => set('eCat', v)} touch={() => setTouched(t => ({ ...t, eCat: true }))}
+              options={data.categories.map(c => ({ label: c.name }))} placeholder="Search a category…" label="Category" none="No category found"
+              empty={<span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>No categories yet
+                <a href="#" style={LINK} onMouseDown={e => e.preventDefault()} onClick={e => { e.preventDefault(); sub.open('cats'); }}>Manage categories</a></span>} />
           </Field>
           <Field id="ePrice" label="Selling price (RM)" error={err('ePrice')}>
             <input className="fld" id="ePrice" type="text" inputMode="decimal" autoComplete="off" placeholder="0.00" value={f.ePrice}

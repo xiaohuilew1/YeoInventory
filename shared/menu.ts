@@ -80,8 +80,8 @@ export function checkDish(f: Form, recipe: RecipeLine[], ctx: DishContext) {
   if (!e.eName && ctx.names.some(n => sameName(n, f.eName ?? ''))) e.eName = 'This dish is already on your menu';
 
   // category: one of the company's menu categories (added under Manage categories)
-  if (!ctx.categories.length) e.eCat = 'Add a category first · Manage categories';
-  else if (!ctx.categories.includes(cat)) e.eCat = 'Choose a category';
+  if (!ctx.categories.length) e.eCat = 'Add a category first';
+  else if (!ctx.categories.includes(cat)) e.eCat = 'Choose a category from the list';
 
   // recipe: optional (without one the item stays Unavailable), at most 30 lines; each line an active ingredient
   // used once (the key is item + ingredient), a good amount (Recipe_Line.Quantity_Per_Serving) and a unit
