@@ -10,6 +10,8 @@ import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, r
 import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
 import { checkSupplier, cleanSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
 import { expiryError } from '../shared/ingredients';
+import { suggest } from '../shared/forecast';
+import { forecastsOf } from './forecast';
 import { Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
 import { auditRoute } from './audit';
@@ -88,11 +90,20 @@ router.get('/', async (req, res) => {
     s.allPos = Number(s.allPos);
     s.ingredients = ingredients.filter(i => i.supplierId === s.id).map(({ id, name, unit, price, archived }) => ({ id, name, unit, price, archived }));
   }
+  // the suggested quantity of each low ingredient and of each line on a draft or rejected PO ("Suggested now"): its
+  // usage forecast over the supplier's lead time + 7 days, or the standard rule (server/forecast.ts; never waits for ARIMA)
+  const editable = new Set(pos.filter(p => p.status === 'Draft' || p.status === 'Rejected').map(p => p.id));
+  const forecasts = await forecastsOf([
+    ...ingredients.filter(g => !g.archived && Number(g.stock) <= Number(g.min)).map(g => g.id),
+    ...lines.filter(l => editable.has(l.poId)).map(l => l.ingredientId)]);
+  const leadOf = (supplierId: string) => Number(suppliers.find(s => s.id === supplierId)?.leadTime ?? 0);
+  const suggestionOf = (g: any) => suggest(forecasts.get(g.id) ?? null, Number(g.stock), Number(g.min), leadOf(g.supplierId));
   for (const p of pos) {
     p.lines = lines.filter(l => l.poId === p.id).map(({ poId, ...l }) => {
       const g = ingredients.find(i => i.id === l.ingredientId);
-      // how the system would size this line now: twice the minimum, less the stock
-      return { ...l, working: g ? suggestionWorking(Number(g.stock), Number(g.min), g.unit) : '' };
+      // how the system would size this line now, and the method
+      const s = g && forecasts.has(g.id) ? suggestionOf(g) : undefined;
+      return { ...l, working: g ? suggestionWorking(Number(g.stock), Number(g.min), g.unit, s) : '', method: s?.method ?? 'rule' };
     });
   }
   // the low ingredients and where each one is being ordered (a line already received is no longer on order)
@@ -100,10 +111,14 @@ router.get('/', async (req, res) => {
     const on = pos.find(p => OPEN.includes(p.status) && p.lines.some((l: any) => l.ingredientId === g.id && !(Number(l.received) > 0)));
     const s = suppliers.find(x => x.id === g.supplierId);
     return { id: g.id, name: g.name, unit: g.unit, stock: g.stock, min: g.min, level: restockLevel(Number(g.stock), Number(g.min)),
-      supplier: s?.name ?? '', supplierArchived: !!s?.archived, poId: on?.id ?? null, poCode: on?.code ?? null, poStatus: on?.status ?? null };
+      supplier: s?.name ?? '', supplierArchived: !!s?.archived, poId: on?.id ?? null, poCode: on?.code ?? null, poStatus: on?.status ?? null,
+      suggestion: suggestionOf(g) };
   });
   res.json({ pos, suppliers, low, company, isOwner: user.kind === 'BO',
-    ingredients: ingredients.filter(g => !g.archived).map(({ id, name, unit, price, supplierId, stock, min }) => ({ id, name, unit, price, supplierId, stock, min })) });
+    ingredients: ingredients.filter(g => !g.archived).map(g => {
+      const { id, name, unit, price, supplierId, stock, min } = g;
+      return { id, name, unit, price, supplierId, stock, min, ...(Number(stock) <= Number(min) ? { suggestion: suggestionOf(g) } : {}) };
+    }) });
 });
 
 // ---------- purchase orders ----------

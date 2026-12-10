@@ -3,6 +3,7 @@
 import { Form, Errors, phoneError, phoneDigits, cleanForm } from './validate';
 import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName } from './schemas';
 import { PAYMENT_TERMS, MAX_PO_LINES, MAX_PO_TOTAL } from './codes';
+import type { Suggestion } from './forecast';
 
 export const paymentTerms = PAYMENT_TERMS;
 
@@ -35,10 +36,17 @@ export function checkSupplier(f: Form, ctx: { names: string[] }) {
   return Object.fromEntries(order.filter(k => e[k]).map(k => [k, e[k]]));
 }
 
-// how much to reorder: enough to bring stock back to twice its minimum, rounded up to a whole unit (at least 1)
+// the standard rule for how much to reorder: enough to bring stock back to twice its minimum, rounded up to a whole unit
+// (at least 1). A forecast (shared/forecast.ts) is never less than this.
 export const suggestedQty = (stock: number, min: number) => Math.max(1, Math.ceil(2 * min - stock - 1e-9));
-// the working behind it, shown next to each suggested line: "2 × 5 kg minimum − 1.5 kg in stock = 8.5 → 9 kg"
-export function suggestionWorking(stock: number, min: number, unit: string) {
+// the working behind a suggested quantity, shown next to each suggested line. The standard rule:
+// "2 × 5 kg minimum − 1.5 kg in stock = 8.5 → 9 kg"; a forecast (server/forecast.ts):
+// "Forecast: about 38 kg needed over the next 10 days. Safety stock 5 kg. In stock 6 kg. Order 37 kg"
+export function suggestionWorking(stock: number, min: number, unit: string, s?: Suggestion) {
+  if (s && s.method !== 'rule') {
+    return `Forecast: about ${s.need} ${unit} needed over the next ${s.days} days. Safety stock ${s.safety} ${unit}. `
+      + `In stock ${stock} ${unit}. Order ${s.qty} ${unit}${s.byRule ? ' (never less than the standard rule)' : ''}`;
+  }
   const exact = Math.round((2 * min - stock) * 1000) / 1000;
   const qty = suggestedQty(stock, min);
   return `2 × ${min} ${unit} minimum − ${stock} ${unit} in stock = ${exact}${exact === qty ? '' : ` → ${qty}`} ${unit}`;

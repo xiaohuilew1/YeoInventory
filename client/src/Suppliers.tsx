@@ -15,9 +15,10 @@ import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
 import { isRealDate, plainNumber } from '../../shared/schemas';
 import { DatePicker, tomorrow } from './DatePicker';
+import { METHOD_LABEL, type Method, type Suggestion } from '../../shared/forecast';
 
 // ids follow the data dictionary: S0001 (supplier), I0001 (ingredient), PO000001 (purchase order, numbered PO######)
-type PoLine = { ingredientId: string; name: string; unit: string; qty: number; received: number; price: number; working: string };
+type PoLine = { ingredientId: string; name: string; unit: string; qty: number; received: number; price: number; working: string; method: Method };
 type Po = {
   id: string; code: string; status: PoStatus; reason: string | null; createdAt: string; expected: string | null; decidedAt: string | null;
   total: number; supplierId: string; supplier: string; contact: string | null; phone: string; supplierEmail: string; leadTime: number; terms: string;
@@ -29,9 +30,10 @@ type Supplier = {
 };
 type Low = {
   id: string; name: string; unit: string; stock: number; min: number; level: 'crit' | 'low'; supplier: string; supplierArchived: boolean;
-  poId: string | null; poCode: string | null; poStatus: PoStatus | null;
+  poId: string | null; poCode: string | null; poStatus: PoStatus | null; suggestion: Suggestion;
 };
-type Ing = { id: string; name: string; unit: string; price: number; supplierId: string; stock: number; min: number };
+// a low ingredient comes with its suggestion (the forecast quantity and how it was worked out)
+type Ing = { id: string; name: string; unit: string; price: number; supplierId: string; stock: number; min: number; suggestion?: Suggestion };
 type Data = {
   pos: Po[]; suppliers: Supplier[]; low: Low[]; ingredients: Ing[];
   company: { name: string; address: string; phone: string; email: string }; isOwner: boolean;
@@ -243,8 +245,10 @@ function Purchasing({ me }: { me: User }) {
                         </tr>,
                         <tr key={key + 'x'} className={'exprow' + (isOpen ? ' open' : '')}>
                           <td colSpan={7}><div className="expbox"><div className="expin"><div className="exppad" style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.65 }}>
-                            Suggested quantity: <b>{fmtQty(suggestedQty(s.stock, s.min))} {s.unit}</b> · {suggestionWorking(s.stock, s.min, s.unit)}.
-                            {' '}Ordering that brings stock back to about twice the minimum, a buffer before the next delivery.
+                            Suggested quantity: <b>{fmtQty(s.suggestion.qty)} {s.unit}</b><span className="mlabel">{METHOD_LABEL[s.suggestion.method]}</span>
+                            {' '}· {suggestionWorking(s.stock, s.min, s.unit, s.suggestion)}.
+                            {' '}{s.suggestion.method === 'rule' ? 'Ordering that brings stock back to about twice the minimum, a buffer before the next delivery.'
+                              : 'Ordering that covers the usage expected until the delivery comes and for a week after, with a safety buffer for busier days.'}
                           </div></div></div></td>
                         </tr>,
                       ];
@@ -316,7 +320,7 @@ function Purchasing({ me }: { me: User }) {
                                   <span className="q num">{fmtQty(l.qty)} {l.unit} ordered{p.status === 'Received' || isReceived(l) ? ` · ${fmtQty(l.received)} ${l.unit} received` : ''} · {rm(l.price)}/{l.unit}</span>
                                   <span className="p num">{rm(l.qty * l.price)}</span>
                                 </div>
-                                {(p.status === 'Draft' || p.status === 'Rejected') && l.working && <div className="working">Suggested now · {l.working}</div>}
+                                {(p.status === 'Draft' || p.status === 'Rejected') && l.working && <div className="working">Suggested now · {l.working}<span className="mlabel">{METHOD_LABEL[l.method]}</span></div>}
                               </div>
                             ))}
                             <div className="lineit"><span className="n" style={{ fontWeight: 700 }}>Total</span><span className="q"></span><span className="p num" style={{ fontWeight: 700 }}>{rm(p.total)}</span></div>
@@ -483,7 +487,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     const s = suppliers.find(x => x.id === id);
     setExpected(s ? plusDays(s.leadTime) : '');
     const low = ingredients.filter(i => i.supplierId === id && i.stock <= i.min);
-    setRows(low.map(i => ({ ingredientId: i.id, qty: String(suggestedQty(i.stock, i.min)), price: Number(i.price).toFixed(2) })));
+    setRows(low.map(i => ({ ingredientId: i.id, qty: String(i.suggestion?.qty ?? suggestedQty(i.stock, i.min)), price: Number(i.price).toFixed(2) })));
     setErrors({});
   }
 
@@ -493,7 +497,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
   }
   function pickIngredient(k: number, id: string) {
     const g = ingOf(id);
-    setRow(k, { ingredientId: id, price: g ? Number(g.price).toFixed(2) : '', qty: g && g.stock <= g.min ? String(suggestedQty(g.stock, g.min)) : '' });
+    setRow(k, { ingredientId: id, price: g ? Number(g.price).toFixed(2) : '', qty: g && g.stock <= g.min ? String(g.suggestion?.qty ?? suggestedQty(g.stock, g.min)) : '' });
   }
 
   // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date
@@ -570,7 +574,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
                   <span className="amt num">{rm(Number(r.qty) * Number(r.price) || 0)}</span>
                   <button type="button" className="ibtn del" aria-label="Remove line" onClick={() => { setRows(rs => rs.filter((_, i) => i !== k)); setErrors({}); }}><Icon d={P.x} size={12} w={1.6} /></button>
                 </div>
-                {g && g.stock <= g.min && <div className="working">{g.name} is low · suggested {fmtQty(suggestedQty(g.stock, g.min))} {g.unit} · {suggestionWorking(g.stock, g.min, g.unit)}</div>}
+                {g && g.stock <= g.min && <div className="working">{g.name} is low · suggested {fmtQty(g.suggestion?.qty ?? suggestedQty(g.stock, g.min))} {g.unit} · {suggestionWorking(g.stock, g.min, g.unit, g.suggestion)}<span className="mlabel">{METHOD_LABEL[g.suggestion?.method ?? 'rule']}</span></div>}
                 {errors['line' + k] && <p className="ferr" style={{ display: 'block', margin: '-4px 0 8px' }}>{errors['line' + k]}</p>}
               </div>
             );
