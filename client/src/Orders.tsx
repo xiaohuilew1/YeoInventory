@@ -285,10 +285,10 @@ function EditModal({ order, dishes, close, toast, saved }: {
   const [errors, setErrors] = useState<{ editReason?: string; editLines?: string }>({});
   const [busy, setBusy] = useState(false);
 
-  // − / + on a line: 1 to 999 units (remove the line with the bin)
+  // − / + on a line: 1 to 999 units (remove the line with the bin); past 999 the error shows under the items
   function step(i: number, delta: number) {
     const next = work[i].qty + delta;
-    if (next > MAX_UNITS) return toast('Quantity limit', 'An item can have between 1 and 999 units.', 'err');
+    if (next > MAX_UNITS) return setErrors(e => ({ ...e, editLines: 'An item can have between 1 and 999 units.' }));
     if (next < 1) return;
     setWork(w => w.map((l, k) => (k === i ? { ...l, qty: next } : l)));
     setErrors(e => ({ ...e, editLines: undefined }));
@@ -344,7 +344,7 @@ function EditModal({ order, dishes, close, toast, saved }: {
                 <span className="sv num">{l.qty}</span>
                 <button type="button" aria-label="Increase" onClick={() => step(i, 1)}>+</button>
               </span>
-              <button type="button" className="rm" aria-label={'Remove ' + l.name} onClick={() => setWork(w => w.filter((_, k) => k !== i))}><Icon d={P.trash} size={13} /></button>
+              <button type="button" className="rm" aria-label={'Remove ' + l.name} onClick={() => { setWork(w => w.filter((_, k) => k !== i)); setErrors(e => ({ ...e, editLines: undefined })); }}><Icon d={P.trash} size={13} /></button>
             </div>
           ))}
           {!work.length && <div className="amline" style={{ borderBottom: 'none', color: 'var(--ink3)', fontSize: 13 }}>No items left · add one below, or cancel.</div>}

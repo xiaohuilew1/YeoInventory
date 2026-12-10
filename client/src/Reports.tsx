@@ -5,12 +5,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { go, pageZoom, User } from './api';
-import { call, rm, useModal, useToast, Count, Icon, P, AiBody, niceMax } from './ui';
+import { call, rm, useModal, useToast, Count, Icon, P, AiBody, niceMax, typed } from './ui';
 import { fmtQty } from '../../shared/ingredients';
 import { REPORT_TYPE, PERIOD_TYPE, type ReportType, type PeriodType } from '../../shared/codes';
 import { MONTH_NAMES, todayIso, addDays, daysIn, fmtD, rangeLabel, weekOf, weekLabel, rangeError } from '../../shared/reports';
 import { repBiz, repInv, repExc, Ctx } from './reportPaper';
-import { isRealDate } from '../../shared/schemas';
+import { isRealDate, cleanText } from '../../shared/schemas';
 import { DatePicker } from './DatePicker';
 
 type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; closing: number };
@@ -84,6 +84,7 @@ export default function Reports({ me }: { me: User }) {
   const { toast, el: toastEl } = useToast(2800);
   const [open, setOpen] = useState<Opened | null>(null);
   const [remark, setRemark] = useState('');
+  const [remarkErr, setRemarkErr] = useState('');   // shown under the remark box
   const isOwner = me.kind === 'BO';
 
   // the analytics for the chosen period, and the saved reports
@@ -121,17 +122,19 @@ export default function Reports({ me }: { me: User }) {
     const ctx: Ctx = { per: label, company: r.data.company, remark: r.data.remark, insight: r.data.insight ?? '', generatedOn: fmtD(rep.generated.slice(0, 10), true) };
     const body = rep.type === 'Business Performance' ? repBiz(r.data.data, ctx) : rep.type === 'Inventory Health' ? repInv(r.data.data, ctx) : repExc(r.data.data, ctx);
     setOpen({ id: rep.id, type: rep.type, label, paper: '<div class="paper">' + body + '</div>', remark: r.data.remark?.text ?? '' });
-    if (!keepOpen) { setRemark(r.data.remark?.text ?? ''); modal.open('report'); }
+    if (!keepOpen) { setRemark(r.data.remark?.text ?? ''); setRemarkErr(''); modal.open('report'); }
   }
 
-  // the business owner saves a remark (up to 500 characters), then it shows on the report
+  // the business owner saves a remark (up to 500 characters), then it shows on the report. Spaces are trimmed and
+  // at most one is kept between words; an error shows under the remark box
   async function saveRemark() {
     if (!open) return;
-    const text = remark.trim();
-    if (!text) return toast('Write a remark first · it will be printed on the report', 'err');
-    if (text.length > 500) return toast('Keep the remark to 500 characters or fewer', 'err');
+    const text = cleanText(remark);
+    setRemark(text);
+    if (!text) return setRemarkErr('Write a remark first · it will be printed on the report');
+    if (text.length > 500) return setRemarkErr('Keep the remark to 500 characters or fewer');
     const r = await send('PUT', `/${open.id}/remark`, { remark: text });
-    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
+    if (!r.ok) return setRemarkErr(r.data.error || 'Something went wrong. Try again.');
     await openReport(open.id, true);
     await loadList();
     toast(r.data.message);
@@ -247,7 +250,9 @@ export default function Reports({ me }: { me: User }) {
             {isOwner && <>
               <label className="flbl" htmlFor="repRemark" style={{ marginTop: 14 }}>Owner’s remark <span style={{ fontWeight: 400, color: 'var(--ink3)' }}>· {remark.length} / 500</span></label>
               <textarea className="fta" id="repRemark" rows={2} maxLength={500} placeholder="e.g. Reviewed · cut the milk order from next week and recheck in December."
-                value={remark} onChange={e => setRemark(e.target.value)} />
+                style={remarkErr ? { borderColor: 'var(--red)' } : undefined} aria-invalid={!!remarkErr}
+                value={remark} onChange={e => { setRemark(typed(e.target)); setRemarkErr(''); }} onBlur={() => setRemark(cleanText(remark))} />
+              <div style={{ display: remarkErr ? 'block' : 'none', fontSize: 11, color: 'var(--red)', fontWeight: 600, margin: '6px 4px 0' }}>{remarkErr}</div>
             </>}
             <div className="dbtns" style={{ marginTop: 14 }}>
               {isOwner && <button className="btn btn-ghost" disabled={remark.trim() === open.remark} onClick={saveRemark}>Save remark</button>}

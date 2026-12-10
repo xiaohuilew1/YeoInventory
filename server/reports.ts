@@ -11,7 +11,7 @@ import { db, transaction, logAudit, nextId, idOf, ID, whoSql, systemActor, r2, r
 import { needed } from '../shared/menu';
 import { MONS, DAYS, dateOf, todayIso, addDays, daysIn, weekOf, weekMonday, rangeError } from '../shared/reports';
 import { REPORT_TYPE, COUNT_CORRECTION, reasonGroup, oneOf, type ReportType, type PeriodType } from '../shared/codes';
-import { Report, columnErrors, isRealDate } from '../shared/schemas';
+import { Report, columnErrors, isRealDate, cleanText } from '../shared/schemas';
 import { writeInsight } from './insight';
 import { SOLD } from './sales';
 import { notify } from './notify';
@@ -416,7 +416,7 @@ router.post('/', only('BO'), async (req, res) => {
 // the business owner saves a remark on a report (Report.Remarks, up to 500 characters)
 router.put('/:id/remark', only('BO'), async (req, res) => {
   const user: Person = res.locals.user;
-  const text = typeof req.body.remark === 'string' ? req.body.remark.trim() : '';
+  const text = typeof req.body.remark === 'string' ? cleanText(req.body.remark) : '';   // trimmed, one space between words
   const error = columnErrors(Report, { Remarks: text }).Remarks;
   if (error) return res.status(400).json({ error });
   const [[row]] = await db.query<any[]>('SELECT * FROM Report WHERE Report_ID = ? AND Business_Owner_ID = ?', [idOf(req.params.id, ID.report), user.company_id]);

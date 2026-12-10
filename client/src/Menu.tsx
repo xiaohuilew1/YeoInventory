@@ -491,9 +491,13 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
     }, 700);
   }
 
-  // "+ Add ingredient": only when every line so far is filled in
+  // "+ Add ingredient": only when every line so far is filled in. If not, the error shows under the recipe; it is kept
+  // with the server errors, so it goes as soon as a line changes or is removed
   function addRow() {
-    if (rows.some(r => !(r.ingredientId && Number(r.qty) > 0))) return toast('Fill in the current recipe line first', 'err');
+    if (rows.some(r => !(r.ingredientId && Number(r.qty) > 0))) {
+      setTouched(t => ({ ...t, eRecipe: true }));
+      return setServerErrors(s => ({ ...s, eRecipe: 'Fill in the current recipe line first' }));
+    }
     setRows([...rows, blankRow()]);
   }
 
@@ -584,7 +588,8 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
                     <span className="un" style={{ color: 'var(--ink3)' }}>—</span>
                     <span className="rc num" style={{ color: 'var(--ink3)' }}>—</span>
                   </>}
-                  <button type="button" className="rm" aria-label="Remove ingredient" onClick={() => setRows(rs => rs.filter((_, k) => k !== i))}>
+                  <button type="button" className="rm" aria-label="Remove ingredient"
+                    onClick={() => { setRows(rs => rs.filter((_, k) => k !== i)); setServerErrors(({ eRecipe: _, ...rest }) => rest); }}>
                     <Icon d={P.x} size={13} w={1.5} />
                   </button>
                 </div>
