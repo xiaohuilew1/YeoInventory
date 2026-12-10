@@ -57,22 +57,26 @@ export const pinOk = (v: string) => /^[0-9]{6}$/.test(v);
 
 // ---------- phone numbers ----------
 
+// a typed phone number without the spaces and dashes typed out of habit: "012-345 6789" → "0123456789"
+export const phoneDigits = (v: unknown) => String(v ?? '').replace(/[\s\u2010-\u2015\u2212-]/g, '');
+
 // the phone as saved: + calling code + the number, without the leading 0 used for local calls
 // (Italy, San Marino and the Vatican keep their 0). "MY" + "012-345 6789" → "+60123456789"
 export function phoneE164(iso: string, phone: string) {
   const country = countryOf(iso);
-  let digits = phone.replace(/[\s-]/g, '');
+  let digits = phoneDigits(phone);
   if (!['IT', 'SM', 'VA'].includes(iso)) digits = digits.replace(/^0+/, '');
   return country ? '+' + country[2] + digits : '';
 }
 
-// a typed phone number with its country: chosen country, filled in, digits only, then the E.164 rule
-export function phoneError(iso: string, phone: string, required: string) {
-  const digits = phone.trim().replace(/[\s-]/g, '');
+// a typed phone number with its country: chosen country, filled in, digits only, then the E.164 rule (7 to 15 digits
+// with the country code; spaces and dashes never count). `invalid` is the message for a wrong number of digits.
+export function phoneError(iso: string, phone: string, required: string, invalid = PHONE_MESSAGE) {
+  const digits = phoneDigits(phone);
   if (!countryOf(iso)) return 'Choose the country of this phone number';
-  if (!phone.trim()) return required;
+  if (!digits) return required;
   if (!/^[0-9]+$/.test(digits)) return 'Enter the phone number in digits only';
-  if (phone.trim().length > 20 || !phonePattern.test(phoneE164(iso, phone))) return PHONE_MESSAGE;
+  if (!phonePattern.test(phoneE164(iso, digits))) return invalid;
   return '';
 }
 

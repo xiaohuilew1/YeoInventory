@@ -1,6 +1,6 @@
 // Supplier and purchase order rules used by both the browser and the API. The column rules come from the
 // Supplier, Purchase_Order and Purchase_Order_Line schemas (schemas.ts); messages are copied from the UI description.
-import { Form, Errors, phoneError, cleanForm } from './validate';
+import { Form, Errors, phoneError, phoneDigits, cleanForm } from './validate';
 import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName } from './schemas';
 import { PAYMENT_TERMS, MAX_PO_LINES, MAX_PO_TOTAL } from './codes';
 
@@ -9,8 +9,12 @@ export const paymentTerms = PAYMENT_TERMS;
 // read a field as cleaned text (missing fields count as empty)
 const get = (f: Form, key: string) => cleanText(f[key]);
 
-// the add / edit supplier form as it is checked and saved: names cleaned, no spaces in phone, email or lead time
-export const cleanSupplier = (f: Form) => cleanForm(f, ['supName', 'supContact'], ['supPhone', 'supEmail', 'supLead']);
+// the add / edit supplier form as it is checked and saved: names cleaned, no spaces in email or lead time, and no
+// spaces or dashes in the phone number
+export const cleanSupplier = (f: Form): Form => {
+  const c = cleanForm(f, ['supName', 'supContact'], ['supEmail', 'supLead']);
+  return { ...c, supPhone: phoneDigits(c.supPhone) };
+};
 
 // add / edit supplier: name, contact person, phone (with country), email, lead time (0 to 90 days) and terms
 export function checkSupplier(f: Form, ctx: { names: string[] }) {
@@ -23,7 +27,7 @@ export function checkSupplier(f: Form, ctx: { names: string[] }) {
   if (!e.supName && ctx.names.some(n => sameName(n, get(f, 'supName')))) e.supName = 'This supplier company name is already in your directory';
 
   // phone: E.164, from the country picked and the number typed
-  const phone = phoneError(get(f, 'supCountry'), f.supPhone ?? '', 'Enter a valid phone number');
+  const phone = phoneError(get(f, 'supCountry'), f.supPhone ?? '', 'Enter a valid phone number', 'Enter a valid phone number');
   if (phone) e.supPhone = phone;
 
   // in the order of the form

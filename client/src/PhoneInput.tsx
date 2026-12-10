@@ -2,6 +2,7 @@
 // next to the number. The two together are saved as one E.164 number, e.g. MY + 012-345 6789 → +60123456789.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { countries, countryOf, searchCountries, type Country } from '../../shared/countries';
+import { phoneDigits } from '../../shared/validate';
 import './phone.css';
 
 // countries that share a calling code: the one a number is shown under when it is opened again
@@ -78,6 +79,16 @@ export default function PhoneInput({ id, iso, phone, onIso, onPhone, onBlur, pla
     setTimeout(() => document.getElementById(id + 'Search')?.focus(), 0);
   }
 
+  // the number as it is typed or pasted, without spaces and dashes (012-345 6789 → 0123456789); the cursor stays put
+  function type(el: HTMLInputElement) {
+    const raw = el.value, v = phoneDigits(raw);
+    if (v !== raw) {
+      const at = phoneDigits(raw.slice(0, el.selectionStart ?? raw.length)).length;
+      requestAnimationFrame(() => { if (document.activeElement === el) el.setSelectionRange(at, at); });
+    }
+    onPhone(v);
+  }
+
   // pick a country, then carry on typing the number
   function pick(c: Country) {
     onIso(c[1]);
@@ -109,7 +120,7 @@ export default function PhoneInput({ id, iso, phone, onIso, onPhone, onBlur, pla
       </button>
       <input ref={input} className="fld" id={id} type="tel" autoComplete="tel-national" value={phone}
         placeholder={placeholder ?? (iso === 'MY' ? 'e.g. 012-3456789' : 'Phone number')}
-        onChange={e => onPhone(e.target.value)} onBlur={onBlur} />
+        onChange={e => type(e.target)} onBlur={onBlur} />
       <div className={'ccpop' + (up ? ' up' : '')} ref={pop} hidden={!open}>
         <input id={id + 'Search'} className="ccsearch" type="text" placeholder="Search country" aria-label="Search country"
           aria-controls={id + 'List'} autoComplete="off" value={query}
