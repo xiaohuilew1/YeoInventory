@@ -115,11 +115,13 @@ html[data-theme="dark"] .blogo{filter:invert(1)}
 
 /* ---------- page header + banner ---------- */
 .phead{padding:28px 6px 18px;display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+/* the title block takes the free space, so its sentence stays on one row whenever there is room */
+.phead > div:first-child{flex:1 1 auto;min-width:0}
 .phead .crumb{font-size:11px;color:var(--ink3)}
 .phead .crumb b{color:var(--ink2);font-weight:600}
 .phead .cta{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
 .phead h1{margin:7px 0 0;font-family:var(--serif);font-size:clamp(22px,3vw,28px);font-weight:700;letter-spacing:-.025em;line-height:1.1}
-.phead .sub{margin:10px 0 0;font-size:13px;line-height:1.6;color:var(--ink2);max-width:560px}
+.phead .sub{margin:10px 0 0;font-size:13px;line-height:1.6;color:var(--ink2);text-wrap:pretty}
 @keyframes cardIn{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
 .anim .tile,.anim .register{animation:cardIn .55s cubic-bezier(.32,.72,0,1) backwards;animation-delay:var(--d,0s)}
 

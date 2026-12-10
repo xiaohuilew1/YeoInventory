@@ -116,10 +116,12 @@ html[data-theme="dark"] .blogo{filter:invert(1)}
 
 /* ---------- page header ---------- */
 .phead{padding:28px 6px 18px;display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+/* the title block takes the free space, so its sentence stays on one row whenever there is room */
+.phead > div:first-child{flex:1 1 auto;min-width:0}
 .phead .crumb{font-size:11px;color:var(--ink3)}
 .phead .crumb b{color:var(--ink2);font-weight:600}
 .phead h1{margin:7px 0 0;font-family:var(--serif);font-size:clamp(22px,3vw,28px);font-weight:700;letter-spacing:-.025em;line-height:1.1}
-.phead .sub{margin:10px 0 0;font-size:13px;line-height:1.6;color:var(--ink2);max-width:560px}
+.phead .sub{margin:10px 0 0;font-size:13px;line-height:1.6;color:var(--ink2);text-wrap:pretty}
 .phead .cta{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .perpills{display:flex;background:var(--chip);border:1px solid var(--stroke);border-radius:99px;padding:3px;gap:2px}
 .perpills button{border:none;background:transparent;border-radius:99px;padding:7px 13px;font-size:11px;font-weight:600;cursor:pointer;color:var(--ink2);transition:background-color .25s ease,color .25s ease}
