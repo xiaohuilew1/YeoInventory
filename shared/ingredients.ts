@@ -1,8 +1,8 @@
 // Ingredient checks used by both the browser and the API. The column rules come from the Ingredient,
 // Batch and Stock_Movement schemas (schemas.ts); messages are copied from the UI description.
 import { Form, Errors, cleanForm } from './validate';
-import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today, reasonError, cleanText, noSpaces, sameName } from './schemas';
-import { REMOVAL_REASONS, COUNT_CORRECTION } from './codes';
+import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today, reasonError, cleanText, noSpaces, sameName, plainNumber, QTY_RANGE } from './schemas';
+import { REMOVAL_REASONS, COUNT_CORRECTION, MAX_QTY } from './codes';
 export { plainNumber } from './schemas';
 
 // the units someone can pick, grouped like the unit list of the form
@@ -113,8 +113,10 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
 // receive a delivery: quantity, expiry date of the new batch (empty: it doesn't expire), optional note
 export function checkReceive(f: Form) {
   const e: Errors = {};
-  const qty = quantityError(f.adjQty ?? '', 'Quantity');
-  if (qty) e.adjQty = qty;
+  const v = noSpaces(f.adjQty);
+  const qty = quantityError(v, 'Quantity');
+  // something that is not a number, or more than any stock can be, gets the range message of the ingredient form
+  if (qty) e.adjQty = v && (!plainNumber(v) || Number(v) > MAX_QTY) ? QTY_RANGE : qty;
   const exp = expiryError(get(f, 'adjExp'));
   if (exp) e.adjExp = exp;
   Object.assign(e, fieldErrors(Stock_Movement, { Note: get(f, 'adjNote') }, { Note: 'adjNote' }));
@@ -124,15 +126,18 @@ export function checkReceive(f: Form) {
 // the reason saved for a removal: the one picked, or the description typed under "Others"
 export const removalReason = (f: Form) => (get(f, 'adjReason') === 'Others' ? get(f, 'adjOther') || 'Others' : get(f, 'adjReason'));
 
-// record wastage: which batch, quantity (not more than the batch has left), a reason, optional note
-export function checkRemove(f: Form, unit: string, batches: { id: string; qty: number }[]) {
+// record wastage: which batch (no: its "Batch #n"), quantity (not more than the batch has left), a reason, optional note
+export function checkRemove(f: Form, unit: string, batches: { id: string; qty: number; no: number }[]) {
   const e: Errors = {};
-  const qty = quantityError(f.adjQty ?? '', 'Quantity');
-  const v = Number(noSpaces(f.adjQty));
+  const v = noSpaces(f.adjQty);
+  const qty = quantityError(v, 'Quantity');
   const batch = batches.find(b => b.id === get(f, 'adjBatch'));
   if (!batch) e.adjBatch = 'Choose which batch this comes from';
-  if (qty) e.adjQty = qty;
-  else if (batch && v > batch.qty + 1e-9) e.adjQty = `That batch only has ${fmtQty(batch.qty)} ${unit} left`;
+  // not a number, 0 or less, or more than the batch has left: one message, naming what the batch has left
+  const left = batch ? `${fmtQty(batch.qty)} ${unit} (stock left in Batch #${batch.no})` : 'the current stock left';
+  if (!v) e.adjQty = qty;
+  else if (!plainNumber(v) || Number(v) <= 0 || Number(v) > (batch?.qty ?? MAX_QTY) + 1e-9) e.adjQty = `Quantity must be a numeric value above 0 and not more than ${left}`;
+  else if (qty) e.adjQty = qty;
 
   // a reason is required: one of the list, or a description of 5 to 255 characters under "Others"
   const reason = removalReason(f);
@@ -153,7 +158,7 @@ export function checkCount(f: Form, system: number) {
   if (!note) e.cntReason = 'A reason is required';
   else {
     const n = fieldErrors(Stock_Movement, { Note: note }, { Note: 'cntReason' }).cntReason;
-    if (n) e.cntReason = n.replace('Note', 'The reason').replace('the note', 'the reason');
+    if (n) e.cntReason = n.replace('Note cannot', 'Reason cannot').replace('Note', 'The reason');
   }
   return e;
 }

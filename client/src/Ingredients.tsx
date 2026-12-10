@@ -3,11 +3,11 @@
 // Everyone does the daily work; the business owner and administrators also manage the register.
 // Markup, CSS and copy follow design/ingredients.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
-import type { ChangeEvent, CSSProperties, FormEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent as KeyEvent } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  ListModal, AuditTimeline, Category, Layer, layerOpen, Toast, typed, useLeave, changed, type Guard,
+  ListModal, AuditTimeline, Category, Layer, layerOpen, Toast, typed, useLeave, useLimit, changed, type Guard,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
@@ -688,17 +688,28 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
 
 type Mode = 'in' | 'out' | 'count';
 
+// a note or reason of a stock update holds 255 characters (Stock_Movement.Note and Reason)
+const NOTE_MAX = 255;
+
 function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; saved: (msg: string) => void }) {
   const [mode, setMode] = useState<Mode>('in');
-  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: '', adjReason: '', adjOther: '', adjNote: '', cntQty: '', cntReason: '' });
+  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included)
+  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: '', adjOther: '', adjNote: '', cntQty: '', cntReason: '' });
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
+  const { typesPast, pastesPast, edited } = useLimit(NOTE_MAX);
 
-  // update a field and clear its error
+  // update a field and clear its error (unless a paste that was cut short at 255 characters has just set it)
   function set(id: string, value: string) {
     setF(p => ({ ...p, [id]: value }));
-    setErrors(({ [id]: _, ...rest }) => rest);
+    if (!edited(id)) setErrors(({ [id]: _, ...rest }) => rest);
   }
+  // a note or reason box never takes more than 255 characters: typing or pasting past that says so under it
+  const limit = (id: string, message: string) => ({
+    maxLength: NOTE_MAX,
+    onKeyDown: (e: KeyEvent<HTMLInputElement>) => { if (typesPast(e)) setErrors(p => ({ ...p, [id]: message })); },
+    onPaste: (e: ClipboardEvent<HTMLInputElement>) => { if (pastesPast(e, id)) setErrors(p => ({ ...p, [id]: message })); },
+  });
   // a text box: cleaned as it is typed (no spaces at all in quantities) and trimmed when it is left
   const box = (id: string) => ({
     value: f[id],
@@ -752,7 +763,7 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
         {mode === 'out' && (
           <Field id="adjBatch" label="From batch" error={errors.adjBatch} icon>
             <select className="fld" id="adjBatch" value={f.adjBatch} onChange={e => set('adjBatch', e.target.value)} disabled={!g.batches.length}>
-              <option value="">{g.batches.length ? 'Select a batch…' : 'No batches on hand'}</option>
+              {!g.batches.length && <option value="">No batches on hand</option>}
               {g.batches.map(b => (
                 <option key={b.id} value={b.id}>
                   Batch #{b.no} · {fmtQty(b.qty)} {g.unit} left · {b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}
@@ -764,14 +775,14 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
 
         {mode !== 'count' ? (
           <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity wasted'} error={errors.adjQty}>
-            <input className="fld num" id="adjQty" type="number" min="0" step="0.001" placeholder="0" {...box('adjQty')} />
+            <input className="fld num" id="adjQty" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...box('adjQty')} />
           </Field>
         ) : <>
           <div className="pkv" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
             <span style={{ color: 'var(--ink3)' }}>System quantity</span><b className="num">{fmtQty(g.qty)} {g.unit}</b>
           </div>
           <Field id="cntQty" label="Quantity counted" error={errors.cntQty}>
-            <input className="fld num" id="cntQty" type="number" min="0" step="0.001" placeholder="0" {...box('cntQty')} />
+            <input className="fld num" id="cntQty" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...box('cntQty')} />
           </Field>
         </>}
 
@@ -788,18 +799,18 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
               {removeReasons.map(r => <option key={r}>{r}</option>)}
             </select>
             <div className="oline" hidden={f.adjReason !== 'Others'}>
-              <span>Describe:</span><input id="adjOther" type="text" maxLength={255} aria-label="Describe the reason" {...box('adjOther')} />
+              <span>Describe:</span><input id="adjOther" type="text" aria-label="Describe the reason" {...box('adjOther')} {...limit('adjOther', 'Reason cannot exceed 255 characters')} />
             </div>
           </Field>
         )}
         {mode === 'count' ? (
           <Field id="cntReason" label="Reason" error={errors.cntReason}>
-            <input className="fld" id="cntReason" type="text" maxLength={255} placeholder="e.g. weekly stock take, found an extra bag" {...box('cntReason')} />
+            <input className="fld" id="cntReason" type="text" placeholder="e.g. weekly stock take, found an extra bag" {...box('cntReason')} {...limit('cntReason', 'Reason cannot exceed 255 characters')} />
           </Field>
         ) : (
-          <div className="f"><label htmlFor="adjNote">Note <span style={{ fontWeight: 600, color: 'var(--ink3)' }}>(optional)</span></label>
-            <input className="fld" id="adjNote" type="text" maxLength={255} placeholder={mode === 'in' ? 'e.g. morning delivery, invoice #1042' : 'e.g. found at the back of the chiller'} {...box('adjNote')} />
-          </div>
+          <Field id="adjNote" label={<>Note <span style={{ fontWeight: 600, color: 'var(--ink3)' }}>(optional)</span></>} error={errors.adjNote}>
+            <input className="fld" id="adjNote" type="text" placeholder={mode === 'in' ? 'e.g. morning delivery, invoice #1042' : 'e.g. found at the back of the chiller'} {...box('adjNote')} {...limit('adjNote', 'Note cannot exceed 255 characters')} />
+          </Field>
         )}
 
         <div className="adjprev">

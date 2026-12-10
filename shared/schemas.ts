@@ -469,8 +469,8 @@ export const Stock_Movement = z.object({
   Movement_ID: idFormat(ID.movement),
   Movement_Type: z.enum(MOVEMENT_TYPE),
   Quantity: stockQuantity('Quantity'),
-  Reason: z.string().trim().max(255, 'Keep the reason to 255 characters or fewer'),
-  Note: optionalText(255, 'Keep the note to 255 characters or fewer', 'Note must be at least 2 characters'),
+  Reason: z.string().trim().max(255, 'Reason cannot exceed 255 characters'),
+  Note: optionalText(255, 'Note cannot exceed 255 characters', 'Note must be at least 2 characters'),
   Movement_Date: pastDateTime('The movement can’t be later than now'),
   Batch_ID: idFormat(ID.batch, 'Choose which batch this comes from'),
   Order_ID: optionalId(ID.order),
@@ -484,7 +484,7 @@ export const reasonError = (reason: string) =>
     : (REMOVAL_REASONS as readonly string[]).includes(reason) && reason !== 'Others' ? ''
     : reason === 'Others' ? 'Please describe the reason'
     : reason.length < 5 ? 'Describe the reason in at least 5 characters'
-    : reason.length > 255 ? 'Keep the reason to 255 characters or fewer' : '';
+    : reason.length > 255 ? 'Reason cannot exceed 255 characters' : '';
 rule(Stock_Movement, ['Movement_Type', 'Reason'], (r, add) => {
   if (r.Movement_Type === 'Removal') { const e = reasonError(r.Reason); if (e) add('Reason', e); }
   if (r.Movement_Type === 'Restock' && r.Reason && r.Reason !== COUNT_CORRECTION) add('Reason', 'A delivery has no reason');

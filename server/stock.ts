@@ -6,7 +6,7 @@
 //   · a Deduction or Removal never takes more than the batch holds
 //   · quantities are kept to 3 decimal places (DECIMAL(10,3)), as the data dictionary says
 import type { PoolConnection } from 'mysql2/promise';
-import { nextId, logAudit, personColumns, r3, Person } from './db';
+import { nextId, logAudit, personColumns, r3, batchNoSql, Person } from './db';
 import { Batch, Stock_Movement, columnErrors, today, now, cleanText } from '../shared/schemas';
 import { COUNT_CORRECTION, type MovementType } from '../shared/codes';
 import { checkLow } from './notify';
@@ -79,13 +79,14 @@ export async function usableBatches(conn: PoolConnection, ingredientId: string) 
   return rows as { id: string; qty: number }[];
 }
 
-// every batch with stock left, locked, the one that expires first at the top (expired ones included):
-// a stock count that found less takes it from these, in this order
+// every batch with stock left, locked, the one that expires first at the top (expired ones included), with its
+// number (Batch #2): wastage comes from one of these, and a stock count that found less takes it from these, in this order
 export async function allBatches(conn: PoolConnection, ingredientId: string) {
   const [rows] = await conn.query<any[]>(
-    `SELECT Batch_ID AS id, Quantity_Remaining AS qty FROM Batch WHERE Ingredient_ID = ? AND Quantity_Remaining > 0
-     ORDER BY Expiry_Date IS NULL, Expiry_Date, Received_Date, Batch_ID FOR UPDATE`, [ingredientId]);
-  return rows as { id: string; qty: number }[];
+    `SELECT b.Batch_ID AS id, b.Quantity_Remaining AS qty, ${batchNoSql('b')} AS no FROM Batch b
+     WHERE b.Ingredient_ID = ? AND b.Quantity_Remaining > 0
+     ORDER BY b.Expiry_Date IS NULL, b.Expiry_Date, b.Received_Date, b.Batch_ID FOR UPDATE`, [ingredientId]);
+  return rows as { id: string; qty: number; no: number }[];
 }
 
 // take stock out (a Deduction for an order, a Removal otherwise): from the given batches in order, one movement per batch.

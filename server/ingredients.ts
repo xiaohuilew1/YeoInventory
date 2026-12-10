@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, batchNoSql, batchLabel, MAX_QTY, type Person } from './db';
+import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, batchNoSql, MAX_QTY, type Person } from './db';
 import { readForm, hasErrors, Form, cleanText, noSpaces } from '../shared/validate';
 import { checkIngredient, cleanIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
 import { listRoutes, listItems, type ListOptions } from './common';
@@ -239,7 +239,7 @@ router.post('/:id/remove', async (req, res) => {
     const chosen = batches.filter(b => b.id === f.adjBatch);
     const reason = removalReason(f);
     await takeStock(conn, user, { type: 'Removal', ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), batches: chosen, reason, note: f.adjNote?.trim() });
-    return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from ${await batchLabel(conn, chosen[0].id)} · ${reason}` };
+    return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from Batch #${chosen[0].no} · ${reason}` };
   });
   if ('errors' in result) return res.status(400).json(result);
   res.json(result);

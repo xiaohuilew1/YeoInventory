@@ -170,7 +170,7 @@ export function useToast(ms = 2400) {
 
 // a labelled field with its red error line underneath (and `after` that line, a hint that belongs below the error)
 export function Field({ id, label, error, icon, after, children }:
-  { id?: string; label: string; error?: string; icon?: boolean; after?: ReactNode; children: ReactNode }) {
+  { id?: string; label: ReactNode; error?: string; icon?: boolean; after?: ReactNode; children: ReactNode }) {
   return (
     <div className={'f' + (error ? ' invalid' : '')}>
       <label htmlFor={id}>{label}</label>
@@ -242,6 +242,24 @@ type ListProps = {
   toast: Toast;
 };
 
+// A box with a character limit (maxLength) quietly stops typing and cuts a paste to fit; these tell when a key press or
+// a paste went past it, so the page can say why under the box. A paste that was cut short still changes the box, and
+// edited(box) is true for that change, so it keeps the message; any other change clears it.
+export function useLimit(max: number) {
+  const keep = useRef('');  // the box whose next change keeps its message
+  const over = (el: HTMLInputElement, adding: number) => el.value.length - ((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)) + adding > max;
+  return {
+    typesPast: (e: KeyEvent<HTMLInputElement>) => e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && over(e.currentTarget, 1),
+    pastesPast(e: ClipboardEvent<HTMLInputElement>, box: string) {
+      const el = e.currentTarget;
+      if (!over(el, e.clipboardData.getData('text').length)) return false;
+      if (!over(el, 1)) keep.current = box;
+      return true;
+    },
+    edited: (box: string) => { const kept = keep.current === box; keep.current = ''; return kept; },
+  };
+}
+
 // a list name holds 50 characters (Category.Category_Name)
 const LIST_MAX = 50;
 
@@ -257,7 +275,6 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
   const [drafts, setDrafts] = useState<Record<string, string>>({}); // rename boxes typed in: entry id → text
   const [rowErr, setRowErr] = useState<Record<string, string>>({}); // refused renames: entry id → error
   const renaming = useRef<Promise<boolean> | null>(null);           // the rename started when a box was last left
-  const keep = useRef('');                                          // the box whose next change keeps its error
   const editing = list.find(c => c.id === editId);
   const Noun = noun === 'location' ? 'Location' : 'Category';
   const plur = noun === 'location' ? 'locations' : 'categories';
@@ -265,16 +282,7 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
 
   // A box never holds more than 50 characters. Typing or pasting past that shows tooLong (a paste is cut to fit, and
   // the change it makes keeps the message); the next edit clears it.
-  const over = (el: HTMLInputElement, adding: number) => el.value.length - ((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)) + adding > LIST_MAX;
-  const typesPast = (e: KeyEvent<HTMLInputElement>) => e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && over(e.currentTarget, 1);
-  function pastesPast(e: ClipboardEvent<HTMLInputElement>, box: string) {
-    const el = e.currentTarget;
-    if (!over(el, e.clipboardData.getData('text').length)) return false;
-    if (!over(el, 1)) keep.current = box;
-    return true;
-  }
-  // a change to a box clears its error, unless a paste that was cut short made it
-  const edited = (box: string) => { const kept = keep.current === box; keep.current = ''; return kept; };
+  const { typesPast, pastesPast, edited } = useLimit(LIST_MAX);
 
   // forget a rename: the box shows the saved name again
   function dropRename(id: string) {
