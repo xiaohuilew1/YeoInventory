@@ -11,7 +11,7 @@ import { expiryError } from '../shared/ingredients';
 import { Purchase_Order, Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
 import { auditRoute } from './audit';
-import { receiveBatch } from './stock';
+import { receiveDelivery } from './stock';
 import { notify } from './notify';
 import { OPEN, addDays, createPo, retotal, draftForLow } from './drafts';
 import { only, MANAGERS } from './roles';
@@ -260,7 +260,7 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
     const { qty, expiry } = read(l.Ingredient_ID);
     const q = r3(Number(qty));
     if (q > 0) {
-      await receiveBatch(conn, user, { ingredientId: l.Ingredient_ID, qty: q, expiry: expiry || null, poId: po.PO_ID, note: po.PO_No });
+      await receiveDelivery(conn, user, { ingredientId: l.Ingredient_ID, qty: q, expiry: expiry || null, poId: po.PO_ID, note: po.PO_No });
       added.push({ name: l.name, unit: l.unit, qty: q });
     }
     await conn.query('UPDATE Purchase_Order_Line SET Quantity_Received = ? WHERE PO_ID = ? AND Ingredient_ID = ?', [q, po.PO_ID, l.Ingredient_ID]);

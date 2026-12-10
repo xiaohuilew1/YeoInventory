@@ -4,7 +4,7 @@ import { readForm, hasErrors, Form, cleanText, noSpaces } from '../shared/valida
 import { checkIngredient, cleanIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
 import { listRoutes, listItems, type ListOptions } from './common';
 import { auditRoute } from './audit';
-import { receiveBatch, takeStock, countStock, allBatches } from './stock';
+import { receiveBatch, receiveDelivery, takeStock, countStock, allBatches, logStockChange } from './stock';
 import { checkLow } from './notify';
 import { draftForLow } from './drafts';
 import { only, MANAGERS } from './roles';
@@ -220,7 +220,7 @@ router.post('/:id/receive', async (req, res) => {
   // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
   if (!errors.adjQty && r3(Number(g.Quantity) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
   if (hasErrors(errors)) return res.status(400).json({ errors });
-  const batch = await transaction(conn => receiveBatch(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp?.trim() || null, note: f.adjNote?.trim() }));
+  const batch = await transaction(conn => receiveDelivery(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp?.trim() || null, note: f.adjNote?.trim() }));
   res.json({ ok: true, batch, message: `Delivery received · new batch added to ${g.Ingredient_Name}` });
 });
 
@@ -238,7 +238,8 @@ router.post('/:id/remove', async (req, res) => {
     if (hasErrors(errors)) return { errors };
     const chosen = batches.filter(b => b.id === f.adjBatch);
     const reason = removalReason(f);
-    await takeStock(conn, user, { type: 'Removal', ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), batches: chosen, reason, note: f.adjNote?.trim() });
+    const taken = await takeStock(conn, user, { type: 'Removal', ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), batches: chosen, reason, note: f.adjNote?.trim() });
+    await logStockChange(conn, user, g.Ingredient_ID, -taken, { Reason: reason, Batch: `Batch #${chosen[0].no}` });
     return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from Batch #${chosen[0].no} · ${reason}` };
   });
   if ('errors' in result) return res.status(400).json(result);

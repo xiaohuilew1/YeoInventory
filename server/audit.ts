@@ -2,7 +2,7 @@
 // into the line the timeline shows, e.g. "Rice · minimum level 3 kg → 5 kg".
 import { Router } from 'express';
 import { db, whoSql, batchNoSql } from './db';
-import { leadLabel, type TableName, type AuditAction } from '../shared/codes';
+import { leadLabel, COUNT_CORRECTION, type TableName, type AuditAction } from '../shared/codes';
 import { fmtQty } from '../shared/ingredients';
 
 type Row = { id: string; action: AuditAction; table: TableName; record: string; old: any; new: any; who: string; actor: string; at: string };
@@ -77,6 +77,13 @@ function ownerChanges(r: Row) {
     .filter(Boolean).join(' · ') || 'no changes';
 }
 
+// a stock change of an ingredient (wastage, a stock count or a delivery; see logStockChange), in the Edit ingredient
+// format: "quantity 9 → 8 · Batch #1 · Spoiled", "quantity 9 → 7 · Stock count · weekly stock take"
+function stockChange(r: Row) {
+  const n = r.new, count = n.Reason === COUNT_CORRECTION;
+  return [`quantity ${fmtQty(r.old?.Quantity)} → ${fmtQty(n.Quantity)}`, count ? 'Stock count' : n.Batch, count ? n.Note : n.Reason].filter(Boolean).join(' · ');
+}
+
 // the line for one audit row: "<what it is about> · <what happened>"
 function describe(r: Row, names: Names) {
   const v = r.new ?? r.old ?? {};
@@ -84,7 +91,8 @@ function describe(r: Row, names: Names) {
   const ing = (id: string) => names.ing.get(id) ?? { name: v.Ingredient_Name ?? id, unit: v.Unit ?? '' };
   const done = r.action === 'Create' ? null : r.action === 'Delete' ? 'deleted' : changeList(r, names);
   switch (r.table) {
-    case 'Ingredient': return `${names.ing.get(r.record)?.name ?? v.Ingredient_Name ?? r.record} · ${done ?? 'new ingredient'}`;
+    // (an ingredient has no Reason column: an update that has one is a stock change)
+    case 'Ingredient': return `${names.ing.get(r.record)?.name ?? v.Ingredient_Name ?? r.record} · ${r.action === 'Update' && r.new && 'Reason' in r.new ? stockChange(r) : done ?? 'new ingredient'}`;
     case 'Batch': {
       // "Batch #2" (a batch whose ingredient was deleted has no number any more)
       const g = ing(v.Ingredient_ID ?? ''), no = names.batch.get(r.record), label = no ? `Batch #${no}` : 'batch';

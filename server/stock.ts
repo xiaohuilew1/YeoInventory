@@ -2,11 +2,12 @@
 //   · Ingredient.Quantity is always the sum of its batches' Quantity_Remaining (sync after each change)
 //   · each change writes a Stock_Movement against one batch: Restock, Deduction (by an order), Removal, Return
 //   · a person records Restock and Removal; the system records an order's Deduction and Return (no person)
-//   · stock movements are never edited or deleted: they are the history, so they are not repeated in the audit log
+//   · stock movements are never edited or deleted: they are the history. The audit log gets one line for each wastage,
+//     stock count and delivery instead, in the Edit ingredient format (logStockChange), not one per movement
 //   · a Deduction or Removal never takes more than the batch holds
 //   · quantities are kept to 3 decimal places (DECIMAL(10,3)), as the data dictionary says
 import type { PoolConnection } from 'mysql2/promise';
-import { nextId, logAudit, personColumns, r3, batchNoSql, Person } from './db';
+import { nextId, logAudit, personColumns, r3, batchNoSql, batchLabel, Person } from './db';
 import { Batch, Stock_Movement, columnErrors, today, now, cleanText } from '../shared/schemas';
 import { COUNT_CORRECTION, type MovementType } from '../shared/codes';
 import { checkLow } from './notify';
@@ -68,6 +69,23 @@ export async function receiveBatch(conn: PoolConnection, who: Person, b: {
   await addMovement(conn, who, { type: 'Restock', qty, batchId: row.Batch_ID, note: b.note, reason: b.reason });
   await syncQuantity(conn, b.ingredientId, who);
   return row.Batch_ID;
+}
+
+// The audit line of a stock change, in the same format as an Edit ingredient line: old {Quantity: 9}, new {Quantity: 8,
+// Reason: 'Spoiled', Batch: 'Batch #1'} (the audit trail shows "quantity 9 → 8 · Batch #1 · Spoiled"). Wastage, a stock
+// count and a delivery write one each, in the transaction of the change. change: how much the stock went up (negative:
+// down); it is called after the change, so the quantity before is the one now less the change.
+export async function logStockChange(conn: PoolConnection, who: Person, ingredientId: string, change: number, details: Record<string, string>) {
+  const [[g]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ?', [ingredientId]);
+  await logAudit(conn, who, 'Update', 'Ingredient', ingredientId, { Quantity: r3(Number(g.Quantity) - change) }, { Quantity: Number(g.Quantity), ...details });
+}
+
+// a delivery, recorded by hand or on a purchase order: a new batch (receiveBatch), and the audit line of the stock
+// going up. (The first batch of a new ingredient and a count that found more use receiveBatch alone.)
+export async function receiveDelivery(conn: PoolConnection, who: Person, b: Parameters<typeof receiveBatch>[2]) {
+  const batchId = await receiveBatch(conn, who, b);
+  await logStockChange(conn, who, b.ingredientId, r3(b.qty), { Reason: 'Delivery received', Batch: await batchLabel(conn, batchId) });
+  return batchId;
 }
 
 // the batches an order can use, locked: not expired, nearest expiry first (no expiry last), oldest first
@@ -136,7 +154,8 @@ export async function returnOrderStock(conn: PoolConnection, who: Who, orderId: 
 
 // a stock count: the quantity counted against the system's. Less than the system: a Removal from the batches
 // that expire first; more: a Restock into a new batch (its expiry copied from the latest batch if that is still
-// ahead, otherwise none). Both carry the reason "Count correction", with what the person wrote as the note.
+// ahead, otherwise none). Both carry the reason "Count correction", with what the person wrote as the note, and
+// the count writes one audit line ("quantity 9 → 7 · Stock count · weekly stock take").
 export async function countStock(conn: PoolConnection, who: Person, ingredientId: string, counted: number, note: string) {
   const [[ing]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ? FOR UPDATE', [ingredientId]);
   const diff = r3(counted - Number(ing.Quantity));
@@ -148,5 +167,6 @@ export async function countStock(conn: PoolConnection, who: Person, ingredientId
        ORDER BY Received_Date DESC, Batch_ID DESC LIMIT 1`, [ingredientId]);
     await receiveBatch(conn, who, { ingredientId, qty: diff, expiry: latest?.expiry ?? null, reason: COUNT_CORRECTION, note });
   }
+  if (diff !== 0) await logStockChange(conn, who, ingredientId, diff, { Reason: COUNT_CORRECTION, Note: note });
   return diff;
 }
