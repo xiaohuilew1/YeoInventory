@@ -202,7 +202,6 @@ export default function Suppliers({ me }: { me: User }) {
                         <tr key={key} className={'prow' + (isOpen ? ' open' : '')} aria-expanded={isOpen} onClick={() => toggleRow(key)}>
                           <td>
                             <span className="supname" style={{ display: 'flex', alignItems: 'center' }}>{chev}{s.name}</span>
-                            <div className="supcode" style={{ marginLeft: 18 }}>{s.id}</div>
                           </td>
                           <td><span className={'badge ' + s.level}><i></i>{s.stock <= 0 ? 'Out of stock' : s.level === 'crit' ? 'Critical' : 'Low stock'}</span></td>
                           <td className="num" style={s.stock <= 0 ? { color: 'var(--red)', fontWeight: 600 } : undefined}>{fmtQty(s.stock)} {s.unit}</td>
@@ -333,7 +332,7 @@ export default function Suppliers({ me }: { me: User }) {
                       const key = 'd' + s.id, all = !!openRows[key], ings = all ? s.ingredients : s.ingredients.slice(0, 3);
                       return (
                         <tr key={s.id}>
-                          <td><div className="supname">{s.name}</div><div className="supcode">{s.id}{s.openPos ? ` · ${s.openPos} open PO${s.openPos === 1 ? '' : 's'}` : ''}</div></td>
+                          <td><div className="supname">{s.name}</div>{s.openPos > 0 && <div className="supcode">{s.openPos} open PO{s.openPos === 1 ? '' : 's'}</div>}</td>
                           <td style={{ fontSize: 13 }}>
                             <div style={{ fontWeight: 600 }}>{s.contact}</div>
                             <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{showPhone(s.phone)}</div>
@@ -820,7 +819,7 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
   return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mSupT">
       <div className="mh">
-        <div><h2 id="mSupT">{s ? 'Edit supplier' : 'Add supplier'}</h2><div className="ms">{s ? `${s.id} · ${s.ingredients.length} ingredient${s.ingredients.length === 1 ? '' : 's'} linked` : 'Link ingredients to it from each ingredient’s form.'}</div></div>
+        <div><h2 id="mSupT">{s ? 'Edit supplier' : 'Add supplier'}</h2><div className="ms">{s ? `${s.ingredients.length} ingredient${s.ingredients.length === 1 ? '' : 's'} linked` : 'Link ingredients to it from each ingredient’s form.'}</div></div>
         <CloseButton close={leave} />
       </div>
       <div className="mb">
