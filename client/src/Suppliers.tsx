@@ -799,6 +799,8 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
   const set = (id: string, v: string) => { setF(p => ({ ...p, [id]: v })); setServerErrors(({ [id]: _, ...rest }) => rest); };
   // leaving a box: it shows its cleaned text (trimmed; no spaces at all in email and lead time), then its error
   const leaveBox = (id: string) => { set(id, cleanSupplier(f)[id]); touch(id); };
+  // typing a name: the box has no length limit, so a name over 100 characters shows its error at once
+  const typeName = (id: string, el: HTMLInputElement) => { const v = typed(el); set(id, v); if (cleanText(v).length > 100) touch(id); };
   // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
   const { leave, asking } = useLeave(!state && changed(cleanSupplier(start), cleanSupplier(f)), close, guard);
 
@@ -824,11 +826,11 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
       </div>
       <div className="mb">
         <Field id="supName" label="Company name" error={err('supName')}>
-          <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', typed(e.target))} onBlur={() => leaveBox('supName')} />
+          <input className="fld" id="supName" type="text" placeholder="Company Name Sdn Bhd" value={f.supName} onChange={e => typeName('supName', e.target)} onBlur={() => leaveBox('supName')} />
         </Field>
         <div className="frow">
           <Field id="supContact" label="Contact person" error={err('supContact')}>
-            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', typed(e.target))} onBlur={() => leaveBox('supContact')} />
+            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" value={f.supContact} onChange={e => typeName('supContact', e.target)} onBlur={() => leaveBox('supContact')} />
           </Field>
           <Field id="supPhone" label="Phone number" error={err('supPhone')}>
             <PhoneInput id="supPhone" iso={f.supCountry} phone={f.supPhone} placeholder={f.supCountry === 'MY' ? '03-1234 5678' : undefined}

@@ -309,12 +309,13 @@ identityRules(General_Staff);
 export const Supplier = z.object({
   Supplier_ID: idFormat(ID.supplier),
   Supplier_Name: text({
-    required: 'Supplier name is required', min: [MIN_TEXT, 'Supplier name must be at least 2 characters'],
-    max: [100, 'Supplier name must be 100 characters or fewer'], chars: [COMPANY_CHARS, COMPANY_CHARS_MSG],
+    required: 'Supplier company name is required', min: [MIN_TEXT, 'Supplier company name must be between 2 and 100 characters'],
+    max: [100, 'Supplier company name cannot exceed 100 characters'],
+    chars: [COMPANY_CHARS, "Supplier company name: use letters, numbers, spaces and & ' . , - ( ) only"],
   }),
   Contact_Person: text({
-    required: 'Contact person is required', min: [MIN_TEXT, 'Contact name must be at least 2 characters'],
-    max: [100, 'Keep the contact name to 100 characters or fewer'], chars: [NAME_CHARS, "Use letters, spaces and / @ ' . - only"],
+    required: 'Contact person is required', min: [MIN_TEXT, 'Contact person must be between 2 and 100 characters'],
+    max: [100, 'Contact person cannot exceed 100 characters'], chars: [NAME_CHARS, "Use letters, spaces and / @ ' . - only"],
   }),
   Phone_No: z.string().regex(phonePattern, 'Enter a valid phone number'),
   Email: z.string().overwrite(noSpaces).min(1, 'Enter a valid email address').max(EMAIL_MAX, 'Keep the email to 254 characters or fewer')

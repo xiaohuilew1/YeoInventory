@@ -20,7 +20,7 @@ export function checkSupplier(f: Form, ctx: { names: string[] }) {
   }, { Supplier_Name: 'supName', Contact_Person: 'supContact', Email: 'supEmail', Lead_Time_Days: 'supLead', Payment_Terms: 'supTerms' });
 
   // name: not already in this company's directory (Supplier_Name is unique per company, capital letters ignored)
-  if (!e.supName && ctx.names.some(n => sameName(n, get(f, 'supName')))) e.supName = 'This supplier is already in your directory';
+  if (!e.supName && ctx.names.some(n => sameName(n, get(f, 'supName')))) e.supName = 'This supplier company name is already in your directory';
 
   // phone: E.164, from the country picked and the number typed
   const phone = phoneError(get(f, 'supCountry'), f.supPhone ?? '', 'Enter a valid phone number');
