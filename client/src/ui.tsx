@@ -86,7 +86,10 @@ export function useModal<T extends string>() {
     timer.current = window.setTimeout(() => setName(''), 320);
     lastFocus.current?.focus?.();
   }
-  return { name, shown, open, close };
+  // the open form's own check before it is left (useLeave); the page's Escape key and a click outside call leave()
+  const guard: Guard = useRef<(() => void) | null>(null);
+  const leave = () => (guard.current ? guard.current() : close());
+  return { name, shown, open, close, leave, guard };
 }
 
 // a popup over the open popup, on its own dimmed layer: the popup under it stays as it was, with what was typed in
@@ -104,6 +107,51 @@ export function Layer({ shown, close, children }: { shown: boolean; close: () =>
 }
 // true while a layer is open, so a page's Escape key closes that layer and not the popup under it
 export const layerOpen = () => !!document.querySelector('.overlay.sub');
+
+// ---------- leaving a form with unsaved changes ----------
+
+// where a modal (useModal) keeps the open form's check before it is left
+export type Guard = { current: (() => void) | null };
+
+// true when a form differs from how it opened. Pass both cleaned, so spaces alone are not a change.
+export const changed = (start: Record<string, string>, now: Record<string, string>) =>
+  Object.keys({ ...start, ...now }).some(k => (start[k] ?? '') !== (now[k] ?? ''));
+
+// A form's Cancel / Discard changes button, its × button, the Escape key and a click outside all go through
+// leave(): with nothing changed (`dirty` false) the form closes at once, otherwise "Discard your changes?" asks first.
+// `guard` is the modal's own (useModal), so the page's Escape key and outside click reach this check too.
+// Render `asking` inside the form.
+export function useLeave(dirty: boolean, close: () => void, guard?: Guard) {
+  const ask = useModal<'ask'>();
+  const leave = () => (dirty ? ask.open('ask') : close());
+  useEffect(() => {
+    if (!guard) return;
+    guard.current = leave;
+    return () => { guard.current = null; };
+  });
+  const asking = ask.name ? (
+    <Layer shown={ask.shown} close={ask.close}>
+      <ConfirmDiscard keep={ask.close} discard={() => { ask.close(); close(); }} />
+    </Layer>
+  ) : null;
+  return { leave, asking };
+}
+
+// the question before typed changes are lost: Escape and a click outside keep editing
+function ConfirmDiscard({ keep, discard }: { keep: () => void; discard: () => void }) {
+  return (
+    <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="mDiscT" aria-describedby="mDiscP" style={{ width: 'min(400px,100%)' }}>
+      <div className="mh"><h2 id="mDiscT">Discard your changes?</h2></div>
+      <div className="mb">
+        <p className="dlgp" id="mDiscP" style={{ margin: '2px 0 0' }}>You have unsaved changes. If you leave now they will be lost.</p>
+        <div className="mfoot">
+          <button type="button" className="btn btn-ghost" autoFocus onClick={keep}>Keep editing</button>
+          <button type="button" className="btn btn-red-solid" onClick={discard}>Discard</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // a toast at the bottom of the page; returns the function to show one and the element to render
 export function useToast(ms = 2400) {

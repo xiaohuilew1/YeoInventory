@@ -83,6 +83,8 @@ input::placeholder{color:var(--ink3)}
 .btn-ghost:hover{opacity:.75}
 .btn-red{background:transparent;color:var(--red);border:1px solid var(--stroke);padding:7px 13px;font-size:13px}
 .btn-red:hover{background:var(--redbg)}
+.btn-red-solid{background:var(--red);color:#fff;padding:11px 20px;font-size:13px}
+.btn-red-solid:hover{opacity:.88}
 .btn.ok{background:var(--green);color:#fff;opacity:1}
 .btn-dark.added{background:var(--green)}
 .spinner{width:14px;height:14px;border-radius:99px;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite;flex-shrink:0}
@@ -251,6 +253,8 @@ tr.exprow.open .expbox{grid-template-rows:1fr}
 .overlay.open{background:rgba(10,11,14,.3);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .modal{width:min(500px,100%);max-height:calc(100svh - 64px);overflow:auto;background:#f2f3f6;border:1px solid var(--pborder);border-radius:20px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);opacity:0;transform:scale(.95) translateY(16px);transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1)}
 .overlay.open .modal{opacity:1;transform:none}
+/* a popup over the open popup ("Discard your changes?" over the supplier form) */
+.overlay.sub{z-index:105;outline:none}
 .modal .mh{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 14px;border-bottom:1px solid var(--hair)}
 .modal .mh h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
 .modal .mh .ms{font-size:11px;color:var(--ink3);margin-top:3px}
@@ -265,6 +269,7 @@ tr.exprow.open .expbox{grid-template-rows:1fr}
 .mfoot{display:flex;gap:10px;margin-top:16px}
 .mfoot .btn{flex:1}
 .mfoot .btn-ghost{padding:12px;font-size:13px}
+.modal p.dlgp{margin:9px 0 0;font-size:13px;line-height:1.6;color:var(--ink2)}
 .f{margin-bottom:13px}
 .f label{display:block;font-size:13px;font-weight:600;color:var(--ink2);margin:0 0 6px 4px}
 .fld{width:100%;padding:11px 14px;border-radius:12px;border:1px solid var(--stroke);background:var(--field);font-size:13px;outline:none;transition:border-color .2s ease}

@@ -7,7 +7,7 @@ import type { ChangeEvent, CSSProperties, FormEvent } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  ListModal, AuditModal, Category, Layer, layerOpen, Toast, typed,
+  ListModal, AuditModal, Category, Layer, layerOpen, Toast, typed, useLeave, changed, type Guard,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
@@ -111,11 +111,11 @@ export default function Ingredients({ me }: { me: User }) {
     return () => clearTimeout(t);
   }, [ready]);
 
-  // Escape closes the open modal, otherwise the detail panel
+  // Escape leaves the open modal (a form with changes asks first), otherwise closes the detail panel
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || layerOpen()) return;
-      if (modal.name) modal.close();
+      if (modal.name) modal.leave();
       else if (panelId) closePanel();
     };
     document.addEventListener('keydown', onKey);
@@ -400,8 +400,8 @@ export default function Ingredients({ me }: { me: User }) {
       </section>
 
       {/* modals */}
-      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
-        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
+      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
+        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
         {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} />}
         {modal.name === 'cats' && (
           <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
@@ -476,17 +476,22 @@ const allTouched = () => Object.fromEntries(ADD_FIELDS.map(k => [k, true]));
 // Also used over the Menu page's menu item popup (name: the ingredient typed there; keepPage: links that would
 // leave the page open in a new tab instead, so nothing typed in the popup underneath is lost).
 // Manage categories / locations open over this form, which keeps what was typed.
-export function IngredientModal({ data, editing, close, saved, reload, toast, name = '', keepPage = false }: {
-  data: Data; editing: Ingredient | null; close: () => void; saved: (msg: string, added?: AddedIngredient) => void;
+// guard: the modal's (useModal), so its Escape key and a click outside ask before unsaved changes are lost.
+export function IngredientModal({ data, editing, close, guard, saved, reload, toast, name = '', keepPage = false }: {
+  data: Data; editing: Ingredient | null; close: () => void; guard?: Guard; saved: (msg: string, added?: AddedIngredient) => void;
   reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean;
 }) {
   const g = editing;
   const lists = useModal<'cats' | 'locs'>();
-  const [f, setF] = useState<Form>({
-    aName: g?.name ?? name, aCat: g?.category ?? '', aUnit: g?.unit ?? '',
+  // how the form opened (a company's only category or location is already chosen): leaving asks first once
+  // anything differs from it
+  const only = (l: Category[]) => (l.length === 1 ? l[0].name : '');
+  const [start] = useState<Form>(() => ({
+    aName: g?.name ?? name, aCat: g?.category ?? only(data.categories), aUnit: g?.unit ?? '',
     aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
-    aSup: g?.supplierId ?? '', aLoc: g?.location ?? '',
-  });
+    aSup: g?.supplierId ?? '', aLoc: g?.location ?? only(data.locations),
+  }));
+  const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>(g ? allTouched() : {});
   const [serverErrors, setServerErrors] = useState<Form>({});
   const [unitOpen, setUnitOpen] = useState(false);
@@ -520,6 +525,9 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => set(id, typed(e.target, COMPACT.includes(id))),
     onBlur: () => { set(id, cleanIngredient(f)[id]); touch(id); },
   });
+
+  // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
+  const { leave, asking } = useLeave(!state && changed(cleanIngredient(start), cleanIngredient(f)), close, guard);
 
   // the company's first category or location, added from this form, is chosen for the user
   const catCount = data.categories.length, locCount = data.locations.length;
@@ -556,7 +564,7 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
       <div className="mh">
         <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">{g ? `${g.id} · stock changes go through Update stock` : 'A quantity above 0 comes in as the first batch.'}</div></div>
-        <CloseButton close={close} />
+        <CloseButton close={leave} />
       </div>
       <div className="mb">
         <form noValidate onSubmit={submit}>
@@ -638,7 +646,7 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
             </Field>
           </div>
           <div className="mfoot">
-            <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
+            <button type="button" className="btn btn-red-solid" onClick={leave}>{g ? 'Discard changes' : 'Cancel'}</button>
             <button type="submit" className={'btn btn-dark' + (state === 'saved' ? ' ok' : '')} disabled={!!state}>
               {state === 'saving' ? <><span className="spinner" aria-hidden="true" />Saving…</>
                 : state === 'saved' ? <><Icon d={P.tick} size={14} w={2} />Saved</>
@@ -661,6 +669,7 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
               note="Use the dropdown to move an ingredient to another location. A location nothing uses can then be deleted." />}
       </Layer>
     )}
+    {asking}
   </>);
 }
 

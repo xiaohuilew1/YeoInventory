@@ -4,9 +4,9 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, manages } from './api';
-import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen, typed } from './ui';
+import { call, rm, useModal, useLeave, changed, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen, typed, type Guard } from './ui';
 import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
-import { Form, hasErrors } from '../../shared/validate';
+import { Form, hasErrors, cleanText } from '../../shared/validate';
 import { fmtQty } from '../../shared/ingredients';
 import {
   RecipeLine, MenuIngredient, availability, dishCost, marginOf, needed, isLacking,
@@ -76,13 +76,13 @@ export default function Menu({ me }: { me: User }) {
     return () => clearTimeout(t);
   }, [ready]);
 
-  // Escape closes the filter popover first, then the open modal (a popup over it closes by itself first);
-  // clicking outside closes the popover
+  // Escape closes the filter popover first, then leaves the open modal (a popup over it closes by itself first; a form
+  // with changes asks first); clicking outside closes the popover
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || layerOpen()) return;
       if (fpop) setFpop(false);
-      else if (modal.name) modal.close();
+      else if (modal.name) modal.leave();
     };
     const onClick = (e: MouseEvent) => { if (fpop && !(e.target as HTMLElement).closest('.fwrap')) setFpop(false); };
     document.addEventListener('keydown', onKey);
@@ -271,12 +271,12 @@ export default function Menu({ me }: { me: User }) {
       </div>
 
       {/* modals */}
-      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
+      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
         {modal.name === 'view' && target && (
           <ViewModal d={target} ings={ings} boss={boss} close={modal.close} edit={() => openModal('edit', target)}
             archive={() => (target.archived ? setArchived(target) : openModal('arch', target))} del={() => openModal('del', target)} />
         )}
-        {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} toast={toast} saved={msg => saved(msg, 800)} reload={load} />}
+        {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} guard={modal.guard} toast={toast} saved={msg => saved(msg, 800)} reload={load} />}
         {modal.name === 'cats' && <MenuCategories data={data} close={modal.close} reload={load} toast={toast} />}
         {modal.name === 'audit' && <AuditModal base="/api/menu" subtitle="Who added, edited or deleted menu items." close={modal.close} />}
         {modal.name === 'arch' && target && (
@@ -386,8 +386,8 @@ function MenuCategories({ data, close, reload, toast }: { data: Data; close: () 
 // The Ingredients page's Add ingredient form, over the menu item popup (which keeps what was typed). Its categories,
 // storage locations and suppliers come from the ingredients API, read again whenever this tab gets the focus back,
 // so a supplier added in another tab shows up.
-function NewIngredient({ name, close, toast, added }:
-  { name: string; close: () => void; toast: Toast; added: (msg: string, a: AddedIngredient) => void }) {
+function NewIngredient({ name, close, guard, toast, added }:
+  { name: string; close: () => void; guard: Guard; toast: Toast; added: (msg: string, a: AddedIngredient) => void }) {
   const [data, setData] = useState<IngredientsData | null>(null);
   async function load() {
     const r = await call('/api/ingredients', 'GET', '');
@@ -401,7 +401,7 @@ function NewIngredient({ name, close, toast, added }:
     return () => window.removeEventListener('focus', again);
   }, []);
   if (!data) return null;
-  return <IngredientModal data={data} editing={null} name={name} keepPage close={close} toast={toast}
+  return <IngredientModal data={data} editing={null} name={name} keepPage close={close} guard={guard} toast={toast}
     reload={async () => { await load(); }} saved={(msg, a) => { if (a) added(msg, a); }} />;
 }
 
@@ -409,20 +409,26 @@ function NewIngredient({ name, close, toast, added }:
 
 type Row = { ingredientId: string; query: string; qty: string; unit: string };
 const blankRow = (): Row => ({ ingredientId: '', query: '', qty: '', unit: '' });
+// a recipe as text, for telling whether it changed (cleaned; empty lines do not count)
+const recipeText = (rows: Row[]) => JSON.stringify(cleanRecipe(rows)
+  .filter(r => r.ingredientId || cleanText(r.query) || r.qty).map(r => [r.ingredientId, cleanText(r.query), r.qty, r.unit]));
 
-function DishModal({ data, ings, editing, close, toast, saved, reload }:
-  { data: Data; ings: Ings; editing: Dish | null; close: () => void; toast: Toast; saved: (msg: string) => void; reload: () => Promise<void> }) {
+function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
+  { data: Data; ings: Ings; editing: Dish | null; close: () => void; guard: Guard; toast: Toast; saved: (msg: string) => void; reload: () => Promise<void> }) {
   const d = editing;
   const sub = useModal<'cats' | 'ing'>();                          // a popup over this one: menu categories or a new ingredient
   const [newFor, setNewFor] = useState({ row: -1, name: '' });      // the recipe line a new ingredient goes into (-1: a new line)
-  const [f, setF] = useState<Form>({
+  // how the form opened: leaving asks first once anything differs from it
+  const [start] = useState<Form>(() => ({
     eName: d?.name ?? '',
     eCat: d ? d.category : data.categories.length === 1 ? data.categories[0].name : '',
     ePrice: d ? d.price.toFixed(2) : '',
-  });
-  const [rows, setRows] = useState<Row[]>(d
+  }));
+  const [startRows] = useState<Row[]>(() => (d
     ? d.recipe.map(l => ({ ingredientId: l.ingredientId, query: ings[l.ingredientId]?.name ?? '', qty: String(l.qty), unit: l.unit }))
-    : [blankRow()]);
+    : [blankRow()]));
+  const [f, setF] = useState<Form>(start);
+  const [rows, setRows] = useState<Row[]>(startRows);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [serverErrors, setServerErrors] = useState<Form>({});
   const [listFor, setListFor] = useState<number | null>(null); // which recipe row shows its ingredient list
@@ -454,6 +460,10 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
     setListFor(null);
     setTimeout(() => document.querySelectorAll<HTMLInputElement>('.rbrow .qty')[i]?.focus(), 0);
   }
+
+  // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
+  const dirty = !state && (changed(cleanDish(start), cleanDish(f)) || recipeText(startRows) !== recipeText(rows));
+  const { leave, asking } = useLeave(dirty, close, guard);
 
   // the company's first menu category, added from here, is chosen for the user
   const catCount = data.categories.length;
@@ -519,7 +529,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
     <div className="modal" id="mEdit" role="dialog" aria-modal="true" aria-labelledby="mEditT">
       <div className="mh">
         <div><h2 id="mEditT">{d ? 'Edit menu item' : 'Add menu item'}</h2><div className="ms">Cost and margin update as you build the recipe.</div></div>
-        <CloseButton close={close} />
+        <CloseButton close={leave} />
       </div>
       <div className="mb">
         <Field id="eName" label="Name" error={err('eName')}>
@@ -600,7 +610,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
           </div>
         </div>
         <div className="mfoot">
-          <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
+          <button type="button" className="btn btn-red-solid" onClick={leave}>{d ? 'Discard changes' : 'Cancel'}</button>
           <button type="button" className={'btn btn-dark' + (state === 'saved' ? ' ok' : '')} disabled={!!state} onClick={save}>
             {state === 'saving' ? <><span className="spinner" aria-hidden="true" />Saving…</>
               : state === 'saved' ? <><Icon d={P.tick} size={14} w={2} />Saved</>
@@ -610,11 +620,12 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
       </div>
     </div>
     {sub.name && (
-      <Layer shown={sub.shown} close={sub.close}>
+      <Layer shown={sub.shown} close={sub.leave}>
         {sub.name === 'cats'
           ? <MenuCategories data={data} close={sub.close} reload={reload} toast={toast} />
-          : <NewIngredient name={newFor.name} close={sub.close} toast={toast} added={ingredientAdded} />}
+          : <NewIngredient name={newFor.name} close={sub.close} guard={sub.guard} toast={toast} added={ingredientAdded} />}
       </Layer>
     )}
+    {asking}
   </>);
 }

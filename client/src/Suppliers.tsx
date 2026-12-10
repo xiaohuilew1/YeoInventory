@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User } from './api';
-import { call, rm, fmtDate, firstName, useModal, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
+import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
+import type { Guard } from './ui';
 import { Form, hasErrors, cleanText, noSpaces } from '../../shared/validate';
 import { fmtQty, todayIso, expiryError } from '../../shared/ingredients';
 import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
@@ -88,9 +89,9 @@ export default function Suppliers({ me }: { me: User }) {
     return () => clearTimeout(t);
   }, [ready]);
 
-  // Escape closes the open modal
+  // Escape leaves the open modal (a popup over it closes by itself first; a form with changes asks first)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && modal.name) modal.close(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && modal.name && !layerOpen()) modal.leave(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   });
@@ -372,13 +373,13 @@ export default function Suppliers({ me }: { me: User }) {
       )}
 
       {/* modals */}
-      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.close(); }}>
+      <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
         {modal.name === 'po' && (
           <PoModal editing={po} suppliers={activeSuppliers} ingredients={data.ingredients} close={modal.close}
             saved={(title, body) => { showTab('po'); done(title, body); }} addSupplier={() => openModal('sup')} />
         )}
         {modal.name === 'sup' && (
-          <SupplierModal editing={sup} suppliers={data.suppliers} close={modal.close} saved={message => {
+          <SupplierModal editing={sup} suppliers={data.suppliers} close={modal.close} guard={modal.guard} saved={message => {
             // close first, then reload: the form never checks its new name against the list that now holds it
             modal.close();
             showTab('dir');
@@ -775,14 +776,17 @@ function CancelModal({ po, close, done }: { po: Po; close: () => void; done: (ti
 
 // ---------- add / edit supplier ----------
 
-function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier | null; suppliers: Supplier[]; close: () => void; saved: (message: string) => void }) {
+function SupplierModal({ editing, suppliers, close, guard, saved }:
+  { editing: Supplier | null; suppliers: Supplier[]; close: () => void; guard: Guard; saved: (message: string) => void }) {
   const s = editing;
-  const [f, setF] = useState<Form>({
+  // how the form opened: leaving asks first once anything differs from it
+  const [start] = useState<Form>(() => ({
     supName: s?.name ?? '', supContact: s?.contact ?? '', supEmail: s?.email ?? '',
     // the saved +60… number is split back into its country and the number
     supCountry: s ? splitPhone(s.phone).iso : 'MY', supPhone: s ? splitPhone(s.phone).national : '',
     supLead: s ? String(s.leadTime) : '3', supTerms: s?.terms ?? 'Net 30',
-  });
+  }));
+  const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [serverErrors, setServerErrors] = useState<Form>({});
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
@@ -795,7 +799,9 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const set = (id: string, v: string) => { setF(p => ({ ...p, [id]: v })); setServerErrors(({ [id]: _, ...rest }) => rest); };
   // leaving a box: it shows its cleaned text (trimmed; no spaces at all in email and lead time), then its error
-  const leave = (id: string) => { set(id, cleanSupplier(f)[id]); touch(id); };
+  const leaveBox = (id: string) => { set(id, cleanSupplier(f)[id]); touch(id); };
+  // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
+  const { leave, asking } = useLeave(!state && changed(cleanSupplier(start), cleanSupplier(f)), close, guard);
 
   // save: clean and check everything, then add or update through the API
   async function save() {
@@ -811,19 +817,19 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
     setTimeout(() => saved(r.data.message), 700);
   }
 
-  return (
+  return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mSupT">
       <div className="mh">
         <div><h2 id="mSupT">{s ? 'Edit supplier' : 'Add supplier'}</h2><div className="ms">{s ? `${s.id} · ${s.ingredients.length} ingredient${s.ingredients.length === 1 ? '' : 's'} linked` : 'Link ingredients to it from each ingredient’s form.'}</div></div>
-        <CloseButton close={close} />
+        <CloseButton close={leave} />
       </div>
       <div className="mb">
         <Field id="supName" label="Company name" error={err('supName')}>
-          <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', typed(e.target))} onBlur={() => leave('supName')} />
+          <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', typed(e.target))} onBlur={() => leaveBox('supName')} />
         </Field>
         <div className="frow">
           <Field id="supContact" label="Contact person" error={err('supContact')}>
-            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', typed(e.target))} onBlur={() => leave('supContact')} />
+            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', typed(e.target))} onBlur={() => leaveBox('supContact')} />
           </Field>
           <Field id="supPhone" label="Phone number" error={err('supPhone')}>
             <PhoneInput id="supPhone" iso={f.supCountry} phone={f.supPhone} placeholder={f.supCountry === 'MY' ? '03-1234 5678' : undefined}
@@ -831,18 +837,18 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
           </Field>
         </div>
         <Field id="supEmail" label="Email" error={err('supEmail')}>
-          <input className="fld" id="supEmail" type="email" placeholder="orders@supplier.com" maxLength={254} autoComplete="off" value={f.supEmail} onChange={e => set('supEmail', typed(e.target, true))} onBlur={() => leave('supEmail')} />
+          <input className="fld" id="supEmail" type="email" placeholder="orders@supplier.com" maxLength={254} autoComplete="off" value={f.supEmail} onChange={e => set('supEmail', typed(e.target, true))} onBlur={() => leaveBox('supEmail')} />
         </Field>
         <div className="frow">
           <Field id="supLead" label="Lead time (days)" error={err('supLead')}>
-            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', typed(e.target, true))} onBlur={() => leave('supLead')} />
+            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', typed(e.target, true))} onBlur={() => leaveBox('supLead')} />
           </Field>
           <Field id="supTerms" label="Payment terms" error={err('supTerms')}>
             <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select>
           </Field>
         </div>
         <div className="mfoot">
-          <button type="button" className="btn btn-ghost" onClick={close}>{s ? 'Discard changes' : 'Cancel'}</button>
+          <button type="button" className="btn btn-red-solid" onClick={leave}>{s ? 'Discard changes' : 'Cancel'}</button>
           <button type="button" className={'btn btn-dark' + (state === 'saved' ? ' ok' : '')} disabled={!!state} onClick={save}>
             {state === 'saving' ? <><span className="spinner" aria-hidden="true" />Saving…</>
               : state === 'saved' ? <><Icon d={P.tick} size={14} w={2} />Supplier saved</>
@@ -851,5 +857,6 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
         </div>
       </div>
     </div>
-  );
+    {asking}
+  </>);
 }
