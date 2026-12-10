@@ -173,10 +173,11 @@ router.put('/:id', manage, async (req, res) => {
 });
 
 // archive (Status "Archived": hidden from the register and from recipes) or restore (Status "Active").
-// Archiving waits until nothing is left in stock and no active menu item's recipe uses it.
-router.post('/:id/:action', manage, async (req, res, next) => {
+// Archiving waits until nothing is left in stock and no active menu item's recipe uses it. Any other action (receive,
+// remove, count) skips this route before the role check: those routes below are for every role.
+const archiving = (req: any, res: any, next: (to?: 'route') => void) => next(['archive', 'restore'].includes(req.params.action) ? undefined : 'route');
+router.post('/:id/:action', archiving, manage, async (req, res) => {
   const { action } = req.params;
-  if (action !== 'archive' && action !== 'restore') return next();
   const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
