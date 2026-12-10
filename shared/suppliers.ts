@@ -9,11 +9,11 @@ export const paymentTerms = PAYMENT_TERMS;
 // read a field as cleaned text (missing fields count as empty)
 const get = (f: Form, key: string) => cleanText(f[key]);
 
-// the add / edit supplier form as it is checked and saved: names cleaned, no spaces in email or lead time, and no
-// spaces or dashes in the phone number
+// the add / edit supplier form as it is checked and saved: names cleaned, no spaces in email or lead time, the email
+// in lower case, and no spaces or dashes in the phone number
 export const cleanSupplier = (f: Form): Form => {
   const c = cleanForm(f, ['supName', 'supContact'], ['supEmail', 'supLead']);
-  return { ...c, supPhone: phoneDigits(c.supPhone) };
+  return { ...c, supPhone: phoneDigits(c.supPhone), supEmail: (c.supEmail ?? '').toLowerCase() };
 };
 
 // add / edit supplier: name, contact person, phone (with country), email, lead time (0 to 90 days) and terms
