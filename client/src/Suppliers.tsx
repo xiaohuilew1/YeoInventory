@@ -378,11 +378,12 @@ export default function Suppliers({ me }: { me: User }) {
             saved={(title, body) => { showTab('po'); done(title, body); }} addSupplier={() => openModal('sup')} />
         )}
         {modal.name === 'sup' && (
-          <SupplierModal editing={sup} suppliers={data.suppliers} close={modal.close} saved={async message => {
-            await load();
+          <SupplierModal editing={sup} suppliers={data.suppliers} close={modal.close} saved={message => {
+            // close first, then reload: the form never checks its new name against the list that now holds it
             modal.close();
             showTab('dir');
             toast(message, 'Pick this supplier on an ingredient’s form to link it.');
+            load();
           }} />
         )}
         {modal.name === 'delsup' && sup && (
@@ -782,10 +783,11 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
   const [serverErrors, setServerErrors] = useState<Form>({});
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
-  // check the form (the same check runs again on the server)
-  const ctx = { names: suppliers.filter(x => x.id !== s?.id).map(x => x.name.toLowerCase()) };
+  // check the form (the same check runs again on the server). Once a save has started the name is no longer
+  // checked and no error shows: the list may already hold the supplier just saved.
+  const ctx = { names: state ? [] : suppliers.filter(x => x.id !== s?.id).map(x => x.name.toLowerCase()) };
   const errors: Form = { ...checkSupplier(f, ctx), ...serverErrors };
-  const err = (id: string) => (touched[id] ? errors[id] : '');
+  const err = (id: string) => (!state && touched[id] ? errors[id] : '');
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const set = (id: string, v: string) => { setF(p => ({ ...p, [id]: v })); setServerErrors(({ [id]: _, ...rest }) => rest); };
 

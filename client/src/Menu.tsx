@@ -106,10 +106,10 @@ export default function Menu({ me }: { me: User }) {
     modal.open(name);
   }
 
-  // a modal saved something: reload the menu, then close the modal and confirm with a toast
+  // a modal saved something: close the modal and confirm with a toast, then reload the menu
+  // (closed first, so a form still on screen never checks its new name against the list that now holds it)
   async function saved(msg: string, delay = 0) {
-    await load();
-    setTimeout(() => { modal.close(); toast(msg); }, delay);
+    setTimeout(() => { modal.close(); toast(msg); load(); }, delay);
   }
 
   // archive or restore from the dish view
@@ -428,14 +428,15 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
   const [listFor, setListFor] = useState<number | null>(null); // which recipe row shows its ingredient list
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
-  // check the dish against the rest of the menu (the same check runs again on the server)
+  // check the dish against the rest of the menu (the same check runs again on the server).
+  // Once a save has started the name is no longer checked: the list may already hold the dish just saved.
   const ctx = {
-    names: data.dishes.filter(x => x.id !== d?.id).map(x => x.name.toLowerCase()),
+    names: state ? [] : data.dishes.filter(x => x.id !== d?.id).map(x => x.name.toLowerCase()),
     categories: data.categories.map(c => c.name),
     ingredients: data.ingredients.filter(i => !i.deleted && !i.archived),
   };
   const errors: Form = { ...checkDish(f, rows, ctx), ...serverErrors };
-  const err = (id: string) => (touched[id] ? errors[id] : '');
+  const err = (id: string) => (!state && touched[id] ? errors[id] : '');
 
   // update a field / a recipe row (and forget any server error on it)
   function set(id: string, value: string) {

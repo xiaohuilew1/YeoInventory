@@ -153,10 +153,10 @@ export default function Ingredients({ me }: { me: User }) {
 
   // ---------- actions ----------
 
-  // a modal saved something: reload the register, then close the modal and confirm with a toast
+  // a modal saved something: close the modal and confirm with a toast, then reload the list
+  // (closed first, so a form still on screen never checks its new name against the list that now holds it)
   async function saved(msg: string, delay = 0) {
-    await load();
-    setTimeout(() => { modal.close(); toast(msg); }, delay);
+    setTimeout(() => { modal.close(); toast(msg); load(); }, delay);
   }
 
   // archive or restore from the row
@@ -488,10 +488,11 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
   const [unitOpen, setUnitOpen] = useState(false);
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
-  // check the form against the rest of the register (the same check runs again on the server)
+  // check the form against the rest of the inventory (the same check runs again on the server).
+  // Once a save has started the name is no longer checked: the list may already hold the ingredient just saved.
   const ctx = {
     editing: !!g,
-    names: data.ingredients.filter(i => i.id !== g?.id).map(i => i.name.toLowerCase()),
+    names: state ? [] : data.ingredients.filter(i => i.id !== g?.id).map(i => i.name.toLowerCase()),
     categories: data.categories.map(c => c.name),
     supplierIds: data.suppliers.map(s => s.id),
     locations: data.locations.map(c => c.name),
@@ -499,8 +500,8 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
     unit: g?.unit,
   };
   const errors: Form = { ...checkIngredient(f, ctx), ...serverErrors };
-  // a field shows its error once it has been left (blur) or the form was submitted
-  const err = (id: string) => (touched[id] ? errors[id] : '');
+  // a field shows its error once it has been left (blur) or the form was submitted, and never while saving
+  const err = (id: string) => (!state && touched[id] ? errors[id] : '');
 
   // update a field (and forget any server error on it)
   function set(id: string, value: string) {
