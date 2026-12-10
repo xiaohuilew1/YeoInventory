@@ -10,10 +10,10 @@ import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, r
 import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
 import { checkSupplier, cleanSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
 import { expiryError } from '../shared/ingredients';
-import { Purchase_Order, Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
+import { Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
 import { auditRoute } from './audit';
-import { receiveDelivery } from './stock';
+import { Refused, lockPo, updatePo, poLines, isWaiting, receivePoLine, finishPo } from './receive';
 import { notify } from './notify';
 import { OPEN, addDays, createPo, retotal, draftForLow } from './drafts';
 import { only, MANAGERS } from './roles';
@@ -80,9 +80,9 @@ router.get('/', async (req, res) => {
       return { ...l, working: g ? suggestionWorking(Number(g.stock), Number(g.min), g.unit) : '' };
     });
   }
-  // the low ingredients and where each one is being ordered
+  // the low ingredients and where each one is being ordered (a line already received is no longer on order)
   const low = ingredients.filter(g => !g.archived && Number(g.stock) <= Number(g.min)).map(g => {
-    const on = pos.find(p => OPEN.includes(p.status) && p.lines.some((l: any) => l.ingredientId === g.id));
+    const on = pos.find(p => OPEN.includes(p.status) && p.lines.some((l: any) => l.ingredientId === g.id && !(Number(l.received) > 0)));
     const s = suppliers.find(x => x.id === g.supplierId);
     return { id: g.id, name: g.name, unit: g.unit, stock: g.stock, min: g.min, level: restockLevel(Number(g.stock), Number(g.min)),
       supplier: s?.name ?? '', supplierArchived: !!s?.archived, poId: on?.id ?? null, poCode: on?.code ?? null, poStatus: on?.status ?? null };
@@ -93,34 +93,21 @@ router.get('/', async (req, res) => {
 
 // ---------- purchase orders ----------
 
-// load one PO of this company and lock it for the rest of the transaction
-async function lockPo(conn: PoolConnection, companyId: string, id: unknown) {
-  const [[row]] = await conn.query<any[]>(
-    `SELECT p.*, s.Supplier_Name AS supplier, s.Lead_Time_Days AS leadDays, s.Status AS supplierStatus
-     FROM Purchase_Order p JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID
-     WHERE p.PO_ID = ? AND p.Business_Owner_ID = ? FOR UPDATE`, [idOf(id, ID.po), companyId]);
-  return row ?? null;
-}
-
-// change a PO's columns, after checking the new row against the Purchase_Order schema, with its audit line
-async function updatePo(conn: PoolConnection, who: Person, po: any, next: Record<string, unknown>) {
-  const { supplier, leadDays, supplierStatus, ...current } = po;
-  const bad = columnErrors(Purchase_Order, { ...current, ...next });
-  if (Object.keys(bad).length) return Object.values(bad)[0] as string;
-  await conn.query('UPDATE Purchase_Order SET ? WHERE PO_ID = ?', [next, po.PO_ID]);
-  const diff = changes(current, next);
-  if (diff) await logAudit(conn, who, 'Update', 'Purchase_Order', po.PO_ID, diff.old, diff.new);
-  return '';
-}
-
-// move a PO from one status to the next, after a check; the change function does the actual work
+// move a PO from one status to the next, after a check; the change function does the actual work (a check that fails
+// part way throws Refused, and then nothing is saved)
 async function step(req: any, res: any, from: PoStatus[], change: (conn: PoolConnection, po: any) => Promise<Record<string, any> | string>) {
   const user: Person = res.locals.user;
-  const result = await transaction(async conn => {
-    const po = await lockPo(conn, user.company_id, req.params.id);
-    if (!po || !from.includes(po.Status)) return 'This purchase order has already moved on. Refresh to see its status.';
-    return change(conn, po);
-  });
+  let result: Record<string, any> | string;
+  try {
+    result = await transaction(async conn => {
+      const po = await lockPo(conn, user.company_id, req.params.id);
+      if (!po || !from.includes(po.Status)) return 'This purchase order has already moved on. Refresh to see its status.';
+      return change(conn, po);
+    });
+  } catch (err) {
+    if (err instanceof Refused) return res.status(400).json({ error: err.message });
+    throw err;
+  }
   if (typeof result === 'string') return res.status(400).json({ error: result });
   if (result.errors) return res.status(400).json(result);
   res.json(result);
@@ -240,20 +227,20 @@ router.post('/po/:id/:decision', (req, res, next) => {
   });
 });
 
-// record the goods received for an approved PO (one delivery): per line the quantity received (up to what was
-// ordered) and its expiry date (or none). Each line with a quantity becomes a batch and a Restock movement, and
-// the ingredient's unit price becomes the price paid. Then the PO is Received.
+// record the goods received for an approved PO: per waiting line the quantity received (up to what was ordered) and
+// its expiry date (or none). A line already received from its ingredient's page stays as it is. Each line with a
+// quantity is received (see server/receive.ts); a line left at 0 stays at 0 received (it did not come). Then the PO is
+// Received.
 router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async (conn, po) => {
   const user: Person = res.locals.user;
-  const [lines] = await conn.query<any[]>(
-    `SELECT l.*, i.Ingredient_Name AS name, i.Unit AS unit, i.Unit_Price AS currentPrice, i.Quantity AS stock
-     FROM Purchase_Order_Line l JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID WHERE l.PO_ID = ? ORDER BY i.Ingredient_Name FOR UPDATE`, [po.PO_ID]);
+  const lines = await poLines(conn, po.PO_ID);
+  const open = lines.filter(isWaiting);
   const got = req.body.lines ?? {};
   const read = (id: string) => ({ qty: noSpaces(got[id]?.qty), expiry: noSpaces(got[id]?.expiry) });
 
-  // check every line first (each line's batch is received today)
+  // check every waiting line first (each line's batch is received today)
   const errors: Record<string, string> = {};
-  for (const l of lines) {
+  for (const l of open) {
     const { qty, expiry } = read(l.Ingredient_ID);
     const q = columnErrors(Purchase_Order_Line, { Quantity_Received: qty, Quantity_Ordered: String(l.Quantity_Ordered) });
     if (q.Quantity_Received) errors['qty' + l.Ingredient_ID] = q.Quantity_Received;
@@ -261,33 +248,22 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
     const e = Number(qty) > 0 ? expiryError(expiry) : '';
     if (e) errors['exp' + l.Ingredient_ID] = e;
   }
-  if (!hasErrors(errors) && lines.every(l => !(Number(read(l.Ingredient_ID).qty) > 0))) errors.rcvAll = 'Enter the quantity received for at least one line';
+  // a PO that nothing was received on yet needs at least one quantity
+  if (!hasErrors(errors) && open.length === lines.length && open.every(l => !(Number(read(l.Ingredient_ID).qty) > 0))) {
+    errors.rcvAll = 'Enter the quantity received for at least one line';
+  }
   if (hasErrors(errors)) return { errors };
 
   const added: { name: string; unit: string; qty: number }[] = [];
-  for (const l of lines) {
+  for (const l of open) {
     const { qty, expiry } = read(l.Ingredient_ID);
     const q = r3(Number(qty));
     if (q > 0) {
-      await receiveDelivery(conn, user, { ingredientId: l.Ingredient_ID, qty: q, expiry: expiry || null, poId: po.PO_ID, note: po.PO_No });
+      await receivePoLine(conn, user, po, l, q, expiry || null);
       added.push({ name: l.name, unit: l.unit, qty: q });
     }
-    await conn.query('UPDATE Purchase_Order_Line SET Quantity_Received = ? WHERE PO_ID = ? AND Ingredient_ID = ?', [q, po.PO_ID, l.Ingredient_ID]);
-    if (q !== Number(l.Quantity_Received)) {
-      await logAudit(conn, user, 'Update', 'Purchase_Order_Line', recordId(po.PO_ID, l.Ingredient_ID), { Quantity_Received: Number(l.Quantity_Received) }, { Quantity_Received: q });
-    }
-    // the price paid becomes the ingredient's unit price
-    if (q > 0 && Number(l.Unit_Price) !== Number(l.currentPrice)) {
-      await conn.query('UPDATE Ingredient SET Unit_Price = ? WHERE Ingredient_ID = ?', [l.Unit_Price, l.Ingredient_ID]);
-      await logAudit(conn, user, 'Update', 'Ingredient', l.Ingredient_ID, { Unit_Price: Number(l.currentPrice) }, { Unit_Price: Number(l.Unit_Price) });
-    }
   }
-  const error = await updatePo(conn, user, po, { Status: 'Received' });
-  if (error) return error;
-  // anything still low after the delivery goes on a new draft
-  for (const l of lines) await draftForLow(conn, l.Ingredient_ID);
-  await notify(conn, { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was received`,
-    body: `${po.supplier} · ${added.length} ${added.length === 1 ? 'item' : 'items'} added to stock`, link: '/suppliers' });
+  await finishPo(conn, user, po, lines);
   return { ok: true, code: po.PO_No, lines: added, message: 'Stock updated' };
 }));
 

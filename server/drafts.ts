@@ -48,7 +48,8 @@ export async function retotal(conn: PoolConnection, who: Person, poId: string) {
 }
 
 // put a low ingredient on its supplier's draft (see the top of this file); does nothing when it isn't low,
-// is archived, its supplier is archived, or it is already on an open purchase order
+// is archived, its supplier is archived, or it is already on an open purchase order (a line received on an approved
+// purchase order no longer counts: that delivery came)
 export async function draftForLow(conn: PoolConnection, ingredientId: string) {
   const [[i]] = await conn.query<any[]>(
     `SELECT i.Ingredient_ID AS id, i.Ingredient_Name AS name, i.Unit AS unit, i.Quantity AS stock, i.Minimum_Stock_Level AS min,
@@ -58,7 +59,7 @@ export async function draftForLow(conn: PoolConnection, ingredientId: string) {
   if (!i || i.status !== 'Active' || i.supplierStatus !== 'Active' || Number(i.stock) > Number(i.min)) return;
   const [[onOrder]] = await conn.query<any[]>(
     `SELECT p.PO_No AS no FROM Purchase_Order_Line l JOIN Purchase_Order p ON p.PO_ID = l.PO_ID
-     WHERE l.Ingredient_ID = ? AND p.Status IN (?) LIMIT 1`, [ingredientId, OPEN]);
+     WHERE l.Ingredient_ID = ? AND p.Status IN (?) AND l.Quantity_Received = 0 LIMIT 1`, [ingredientId, OPEN]);
   if (onOrder) return;
 
   const system = systemActor(i.company);

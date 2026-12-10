@@ -24,7 +24,7 @@ const get = (f: Form, key: string) => cleanText(f[key]);
 // spaces at all in quantities, prices and dates. Covers Add / Edit ingredient and the three Update stock tabs.
 export const cleanIngredient = (f: Form) => cleanForm(f,
   ['aName', 'aCat', 'aUnit', 'aSup', 'aLoc', 'adjBatch', 'adjReason', 'adjOther', 'adjNote', 'cntReason'],
-  ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'cntQty']);
+  ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'adjPo', 'cntQty']);
 
 // a quantity rounded to the 3 decimal places the database keeps (DECIMAL(10,3))
 export const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -110,13 +110,15 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
   return Object.fromEntries(order.filter(k => e[k]).map(k => [k, e[k]]));
 }
 
-// receive a delivery: quantity, expiry date of the new batch (empty: it doesn't expire), optional note
-export function checkReceive(f: Form) {
+// receive a delivery: quantity, expiry date of the new batch (empty: it doesn't expire), optional note. Against an
+// approved purchase order (ordered: its quantity and unit) the quantity can be less than ordered, never more.
+export function checkReceive(f: Form, ordered?: { qty: number; unit: string }) {
   const e: Errors = {};
   const v = noSpaces(f.adjQty);
   const qty = quantityError(v, 'Quantity');
   // something that is not a number, or more than any stock can be, gets the range message of the ingredient form
   if (qty) e.adjQty = v && (!plainNumber(v) || Number(v) > MAX_QTY) ? QTY_RANGE : qty;
+  else if (ordered && Number(v) > ordered.qty + 1e-9) e.adjQty = `Quantity can’t be more than the ${fmtQty(ordered.qty)} ${ordered.unit} ordered`;
   const exp = expiryError(get(f, 'adjExp'));
   if (exp) e.adjExp = exp;
   Object.assign(e, fieldErrors(Stock_Movement, { Note: get(f, 'adjNote') }, { Note: 'adjNote' }));

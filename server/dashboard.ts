@@ -83,10 +83,11 @@ router.get('/', async (req, res) => {
     `SELECT p.PO_ID AS id, p.PO_No AS no, s.Supplier_Name AS supplier, p.Expected_Delivery_Date AS expected
      FROM Purchase_Order p JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID
      WHERE p.Business_Owner_ID = ? AND p.Status = 'Approved' ORDER BY p.Expected_Delivery_Date, p.PO_ID`, [companyId]);
+  // the items still on the way (a line received from its ingredient's page already came)
   const [poLines] = await db.query<any[]>(
     `SELECT l.PO_ID AS poId, i.Ingredient_Name AS name, i.Unit AS unit, l.Quantity_Ordered AS qty
      FROM Purchase_Order_Line l JOIN Purchase_Order p ON p.PO_ID = l.PO_ID JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID
-     WHERE p.Business_Owner_ID = ? AND p.Status = 'Approved' ORDER BY i.Ingredient_Name`, [companyId]);
+     WHERE p.Business_Owner_ID = ? AND p.Status = 'Approved' AND l.Quantity_Received = 0 ORDER BY i.Ingredient_Name`, [companyId]);
   const deliveries = approved.map(p => ({
     no: p.no, supplier: p.supplier,
     items: poLines.filter(l => l.poId === p.id).map(l => `${fmtQty(l.qty)} ${l.unit} ${l.name.toLowerCase()}`).join(', '),

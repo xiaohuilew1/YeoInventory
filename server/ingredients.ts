@@ -8,6 +8,7 @@ import { receiveBatch, receiveDelivery, takeStock, countStock, allBatches, logSt
 import { checkLow } from './notify';
 import { draftForLow } from './drafts';
 import { only, MANAGERS } from './roles';
+import { Refused, lockPo, poLines, isWaiting, receivePoLine, finishPo } from './receive';
 
 // every route here runs after the sign-in check, so res.locals.user is the signed-in user.
 // Everyone records deliveries, wastage and stock counts; the business owner and administrators manage the register.
@@ -73,7 +74,7 @@ const columnsOf = (f: Form) => ({
 
 // everything the page shows: ingredients with their batches and expiry, the company's lists, the active suppliers
 router.get('/', async (req, res) => {
-  const companyId = res.locals.user.company_id;
+  const user: Person = res.locals.user, companyId = user.company_id;
   const [ingredients] = await db.query<any[]>(
     `SELECT i.Ingredient_ID AS id, i.Ingredient_Name AS name, i.Unit AS unit, i.Quantity AS qty,
             i.Minimum_Stock_Level AS min, i.Unit_Price AS cost, i.Storage_Location AS location, i.Category AS category,
@@ -98,6 +99,15 @@ router.get('/', async (req, res) => {
      ORDER BY b.Expiry_Date IS NULL, b.Expiry_Date, b.Received_Date, b.Batch_ID`, [companyId]);
   const [suppliers] = await db.query<any[]>(
     "SELECT Supplier_ID AS id, Supplier_Name AS name FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Supplier_Name", [companyId]);
+  // the approved purchase order lines still waiting for their delivery, earliest expected first (the "Receive now" cards
+  // of Update stock). General staff don't see purchase orders, so they don't get them.
+  const managing = MANAGERS.includes(user.kind);
+  const [waiting] = managing ? await db.query<any[]>(
+    `SELECT l.Ingredient_ID AS ingredientId, p.PO_ID AS poId, p.PO_No AS poNo, s.Supplier_Name AS supplier,
+            l.Quantity_Ordered AS qty, p.Expected_Delivery_Date AS expected
+     FROM Purchase_Order_Line l JOIN Purchase_Order p ON p.PO_ID = l.PO_ID JOIN Supplier s ON s.Supplier_ID = p.Supplier_ID
+     WHERE p.Business_Owner_ID = ? AND p.Status = 'Approved' AND l.Quantity_Received = 0
+     ORDER BY p.Expected_Delivery_Date, p.PO_No`, [companyId]) : [[] as any[]];
 
   // give each ingredient its batches with stock left (the one that expires first sets the expiry status); a used-up
   // batch is no longer listed
@@ -108,6 +118,7 @@ router.get('/', async (req, res) => {
     g.activeItems = Number(g.activeItems);
     g.batches = batches.filter(b => b.ingredientId === g.id).map(b => ({ ...b, no: Number(b.no) }));
     g.expiry = g.batches.find((b: any) => b.expires)?.expires ?? null;
+    if (managing) g.approvedPos = waiting.filter(w => w.ingredientId === g.id).map(({ ingredientId, ...w }) => w);
   }
   res.json({
     ingredients, suppliers,
@@ -209,19 +220,53 @@ router.delete('/:id', manage, async (req, res) => {
 
 // ---------- daily work (every role) ----------
 
-// receive a delivery: a new batch with its own expiry date (or none), a Restock movement
+// receive a delivery: a new batch with its own expiry date (or none), a Restock movement. With adjPo ("Receive now"
+// on an approved purchase order; the business owner and administrators only) it is this ingredient's line on that
+// purchase order, received in the same transaction as the purchase order (see server/receive.ts)
 router.post('/:id/receive', async (req, res) => {
   const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   if (g.Status === 'Archived') return res.status(400).json({ error: `${g.Ingredient_Name} is archived · restore it first` });
   const f = cleanIngredient(readForm(req.body));
-  const errors = checkReceive(f);
-  // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
-  if (!errors.adjQty && r3(Number(g.Quantity) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
-  if (hasErrors(errors)) return res.status(400).json({ errors });
-  const batch = await transaction(conn => receiveDelivery(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp?.trim() || null, note: f.adjNote?.trim() }));
-  res.json({ ok: true, batch, message: `Delivery received · new batch added to ${g.Ingredient_Name}` });
+  if (!f.adjPo) {
+    const errors = checkReceive(f);
+    // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
+    if (!errors.adjQty && r3(Number(g.Quantity) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
+    if (hasErrors(errors)) return res.status(400).json({ errors });
+    const batch = await transaction(conn => receiveDelivery(conn, user, { ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), expiry: f.adjExp?.trim() || null, note: f.adjNote?.trim() }));
+    return res.json({ ok: true, batch, message: `Delivery received · new batch added to ${g.Ingredient_Name}` });
+  }
+
+  // general staff don't see purchase orders: they record a delivery by hand
+  if (!MANAGERS.includes(user.kind)) return res.status(403).json({ error: 'Only the business owner or an administrator can receive a purchase order.' });
+  try {
+    const result = await transaction(async conn => {
+      // the purchase order must be this company's, approved, with a line for this ingredient that is still waiting
+      const po = await lockPo(conn, user.company_id, f.adjPo);
+      const lines = po ? await poLines(conn, po.PO_ID) : [];
+      const line = lines.find(l => l.Ingredient_ID === g.Ingredient_ID);
+      if (po && line && (po.Status === 'Received' || !isWaiting(line))) throw new Refused(`${po.PO_No} was already received for ${g.Ingredient_Name}`);
+      if (!po || !line || po.Status !== 'Approved') throw new Refused('This purchase order has already moved on. Refresh to see its status.');
+
+      // a quantity above 0, not more than ordered, that still fits Ingredient.Quantity
+      const errors = checkReceive(f, { qty: Number(line.Quantity_Ordered), unit: line.unit });
+      if (!errors.adjQty && r3(Number(line.stock) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
+      if (hasErrors(errors)) return { errors };
+
+      await receivePoLine(conn, user, po, line, Number(f.adjQty), f.adjExp || null, f.adjNote);
+      const waiting = lines.filter(l => l !== line && isWaiting(l)).length;
+      if (!waiting) await finishPo(conn, user, po, lines);
+      return { ok: true, message: waiting
+        ? `Stock updated · ${lines.length - waiting} of ${lines.length} items of ${po.PO_No} received`
+        : `Stock updated · ${po.PO_No} marked as received` };
+    });
+    if ('errors' in result) return res.status(400).json(result);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof Refused) return res.status(400).json({ error: err.message, adjPo: true });
+    throw err;
+  }
 });
 
 // record wastage: a quantity out of one batch, with a reason (a Removal movement)
