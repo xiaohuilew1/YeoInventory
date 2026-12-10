@@ -2,7 +2,7 @@
 // system makes for them, purchase orders (Draft → Awaiting Approval → Approved → Received, or Rejected / Cancelled
 // with a reason), the supplier directory and the audit trail. Markup, CSS and copy follow design/suppliers.html.
 import { useEffect, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { ClipboardEvent, CSSProperties } from 'react';
 import { User } from './api';
 import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
 import type { Guard } from './ui';
@@ -801,6 +801,13 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
   const leaveBox = (id: string) => { set(id, cleanSupplier(f)[id]); touch(id); };
   // typing a name: the box has no length limit, so a name over 100 characters shows its error at once
   const typeName = (id: string, el: HTMLInputElement) => { const v = typed(el); set(id, v); if (cleanText(v).length > 100) touch(id); };
+  // the lead time box keeps digits only, typed or pasted, and at most 2 of them (" 45 days" pasted → 45)
+  const leadDigits = (v: string) => v.replace(/\D/g, '').slice(0, 2);
+  function pasteLead(e: ClipboardEvent<HTMLInputElement>) {
+    e.preventDefault();
+    const el = e.currentTarget, at = el.selectionStart ?? el.value.length, end = el.selectionEnd ?? at;
+    set('supLead', leadDigits(el.value.slice(0, at) + e.clipboardData.getData('text') + el.value.slice(end)));
+  }
   // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
   const { leave, asking } = useLeave(!state && changed(cleanSupplier(start), cleanSupplier(f)), close, guard);
 
@@ -842,7 +849,8 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
         </Field>
         <div className="frow">
           <Field id="supLead" label="Lead time (days)" error={err('supLead')}>
-            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', typed(e.target, true))} onBlur={() => leaveBox('supLead')} />
+            <input className="fld num" id="supLead" type="text" inputMode="numeric" maxLength={2} autoComplete="off" value={f.supLead}
+              onChange={e => set('supLead', leadDigits(e.target.value))} onPaste={pasteLead} onBlur={() => leaveBox('supLead')} />
           </Field>
           <Field id="supTerms" label="Payment terms" error={err('supTerms')}>
             <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select>

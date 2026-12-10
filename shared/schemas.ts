@@ -320,8 +320,9 @@ export const Supplier = z.object({
   Phone_No: z.string().regex(phonePattern, 'Enter a valid phone number'),
   Email: z.string().overwrite(noSpaces).min(1, 'Enter a valid email address').max(EMAIL_MAX, 'Keep the email to 254 characters or fewer')
     .refine(v => v.length >= 6 && emailPattern.test(v), 'Enter a valid email address'),
-  Lead_Time_Days: z.string().overwrite(noSpaces).min(1, 'Choose a lead time')
-    .refine(v => v === '' || (/^\d+$/.test(v) && Number(v) <= LEAD_MAX), 'Lead time must be a whole number of days from 0 to 90'),
+  // blank, letters, a sign, a decimal or above 90: one message
+  Lead_Time_Days: z.string().overwrite(noSpaces)
+    .refine(v => /^\d+$/.test(v) && Number(v) <= LEAD_MAX, 'Lead time must be a whole number of days from 0 to 90'),
   Payment_Terms: oneOf(PAYMENT_TERMS, 'Choose payment terms'),
   Status: z.enum(RECORD_STATUS),
   Business_Owner_ID: idFormat(ID.owner),
