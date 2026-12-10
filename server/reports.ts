@@ -122,7 +122,7 @@ function salesTotals(lines: any[], costs: Map<string, number>) {
 // split a period into chart buckets: hours (one day), days (up to 31 days), weeks or months
 function buckets(from: string, to: string, by: 'hour' | 'day' | 'week' | 'month') {
   if (by === 'hour') {
-    const labels = ['8a', '10a', '12p', '2p', '4p', '6p', '8p'];
+    const labels = ['8am', '10am', '12pm', '2pm', '4pm', '6pm', '8pm'];
     return { labels, index: (at: string) => Math.max(0, Math.min(6, Math.floor((Number(at.slice(11, 13)) - 8) / 2))) };
   }
   if (by === 'day') {
