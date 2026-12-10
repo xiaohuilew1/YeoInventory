@@ -7,7 +7,7 @@ import type { ChangeEvent, CSSProperties, FormEvent } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  ListModal, AuditModal, Category, Layer, layerOpen, Toast, typed, useLeave, changed, type Guard,
+  ListModal, AuditTimeline, Category, Layer, layerOpen, Toast, typed, useLeave, changed, type Guard,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
@@ -35,7 +35,7 @@ export type AddedIngredient = { id: string; name: string; unit: string };
 // the id of the category or location with this name ('' when there is none)
 const listId = (l: Category[], name: string) => l.find(c => c.name === name)?.id ?? '';
 type Status = 'in' | 'low' | 'out';
-type ModalName = 'add' | 'adj' | 'del' | 'arch' | 'cats' | 'locs' | 'audit';
+type ModalName = 'add' | 'adj' | 'del' | 'arch' | 'cats' | 'locs';
 
 // call the ingredients API
 const send = (method: string, path: string, body?: object) => call('/api/ingredients', method, path, body);
@@ -84,6 +84,7 @@ export default function Ingredients({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
   const [filter, setFilter] = useState({ q: '', status: 'all', cat: 'all', loc: 'all' });
   const [view, setView] = useState<'cat' | 'loc' | 'all'>('cat');
+  const [page, setPage] = useState<'main' | 'audit'>('main');    // the inventory, or the audit trail in its place
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const [closedGroups, setClosedGroups] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ g: Ingredient; top: number; left: number; at: number } | null>(null);
@@ -325,7 +326,7 @@ export default function Ingredients({ me }: { me: User }) {
       </div>
 
       {/* the register */}
-      <section className="register glassP" style={{ '--d': '.3s' } as CSSProperties}>
+      <section className="register glassP" style={{ '--d': '.3s' } as CSSProperties} hidden={page !== 'main'}>
         <div className="rhead">
           <div className="search-tbl">
             <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
@@ -333,7 +334,7 @@ export default function Ingredients({ me }: { me: User }) {
               onChange={e => setFilter({ ...filter, q: e.target.value })} />
           </div>
           {boss && (
-            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
+            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => setPage('audit')}>
               <Icon d={P.clock} size={13} />View audit trail
             </button>
           )}
@@ -399,6 +400,12 @@ export default function Ingredients({ me }: { me: User }) {
         </div>
       </section>
 
+      {/* the audit trail (full view instead of the inventory) */}
+      {page === 'audit' && (
+        <AuditTimeline base="/api/ingredients" backLabel="Back to ingredients"
+          subtitle="Every ingredient, batch, category and location change, newest first." back={() => setPage('main')} />
+      )}
+
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
         {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
@@ -415,7 +422,6 @@ export default function Ingredients({ me }: { me: User }) {
             plural={n => (n === 1 ? 'ingredient' : 'ingredients')} title="Stored in"
             note="Use the dropdown to move an ingredient to another location. A location nothing uses can then be deleted." />
         )}
-        {modal.name === 'audit' && <AuditModal base="/api/ingredients" subtitle="Who added, edited or deleted ingredients, batches, categories and locations." close={modal.close} />}
         {modal.name === 'arch' && target && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchT">
             <div className="mb" style={{ paddingTop: 24 }}>

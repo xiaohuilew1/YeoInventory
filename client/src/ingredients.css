@@ -326,6 +326,23 @@ html[data-theme="dark"] .clist{background:#24252c}
 .crow .ebtn:hover{background:var(--chip);color:var(--ink)}
 .cback{display:inline-flex;align-items:center;gap:7px;margin:0 0 10px;padding:6px 2px;border:none;background:transparent;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;font-family:inherit}
 .cback:hover{text-decoration:underline;text-underline-offset:3px}
+/* the audit trail page: a timeline of full-width cards, newest first (same as the Suppliers page) */
+.athead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.athead h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
+.asub2{font-size:11px;color:var(--ink3)}
+.tl{margin-top:16px}
+.tlrow{position:relative;display:flex;align-items:flex-start;gap:14px;padding-bottom:18px}
+.tlrow::before{content:"";position:absolute;left:15px;top:38px;bottom:-2px;width:2px;background:var(--hair)}
+.tlrow:last-child{padding-bottom:0}
+.tlrow:last-child::before{display:none}
+.tlnode{position:relative;z-index:1;width:32px;height:32px;flex-shrink:0;border-radius:99px;background:var(--chip);border:1px solid var(--stroke);display:flex;align-items:center;justify-content:center;color:var(--ink2)}
+.tlnode.g{background:var(--greenbg);border-color:transparent;color:var(--green)}
+.tlnode.a{background:var(--amberbg);border-color:transparent;color:var(--amber)}
+.tlnode.r{background:var(--redbg);border-color:transparent;color:var(--red)}
+.tlcard{flex:1;min-width:0;border:1px solid var(--stroke);background:var(--field);border-radius:13px;padding:12px 16px;font-size:13px;line-height:1.5}
+.tlcard b{font-weight:600}
+.tlcard .abdg{margin:0 3px;vertical-align:middle;padding:3px 9px}
+.tlcard .tm{font-size:11px;color:var(--ink3);margin-top:5px}
 .cehead{font-family:var(--serif);font-size:16px;font-weight:700;margin:0 0 8px}
 .cerow{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--hair)}
 .cerow:last-child{border-bottom:none}
