@@ -18,6 +18,7 @@
     "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/deploy.ps1"
   },
   "dependencies": {
+    "arima": "^0.2.8",
     "bcryptjs": "^3.0.3",
     "express": "^5.3.0",
     "express-mysql-session": "^3.0.3",

@@ -1,12 +1,14 @@
 // The work the system does on its own every night at 12:00 AM, and once when the API starts:
 //   · the daily alerts (batches about to expire, expired batches, unusual wastage)
 //   · menu availability again, because batches that expired overnight no longer count as usable stock
+//   · each active ingredient's usage forecast, which sizes the drafts below (server/forecast.ts)
 //   · a draft purchase order for any low ingredient that isn't being ordered yet
 //   · the weekly, monthly and yearly reports of the periods that have ended (server/reports.ts)
 import { db, transaction, systemActor } from './db';
 import { dailyChecks } from './notify';
 import { refreshAvailability } from './availability';
 import { draftForLow } from './drafts';
+import { forecastAll } from './forecast';
 
 // availability and drafts for every active company
 export async function stockSweep() {
@@ -21,7 +23,7 @@ export async function stockSweep() {
 
 // run the night's work in order; one part failing doesn't stop the others
 export async function nightly(reports?: () => Promise<void>) {
-  for (const [name, job] of [['Daily checks', dailyChecks], ['Stock sweep', stockSweep], ['Reports', reports]] as const) {
+  for (const [name, job] of [['Daily checks', dailyChecks], ['Forecasts', forecastAll], ['Stock sweep', stockSweep], ['Reports', reports]] as const) {
     if (job) await job().catch((err: Error) => console.error(`${name} failed`, err.message));
   }
 }
