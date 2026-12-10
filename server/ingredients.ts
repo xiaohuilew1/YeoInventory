@@ -138,7 +138,7 @@ router.post('/', manage, async (req, res) => {
     }
     return row.Ingredient_ID;
   });
-  res.json({ id, message: 'Ingredient added to the register' });
+  res.json({ id, message: 'Ingredient added to the inventory' });
 });
 
 // edit an ingredient's details (stock changes go through receive, wastage and stock count)
@@ -183,7 +183,7 @@ router.post('/:id/:action', manage, async (req, res, next) => {
   });
   res.json({ ok: true, message: action === 'archive'
     ? `${g.Ingredient_Name} moved to Archived. Find it under the Archived filter.`
-    : `${g.Ingredient_Name} restored to the register` });
+    : `${g.Ingredient_Name} restored to the inventory` });
 });
 
 // remove an ingredient that was never used: no recipe, no purchase order, no stock out of it (only deliveries in).
@@ -205,7 +205,7 @@ router.delete('/:id', manage, async (req, res) => {
     await logAudit(conn, user, 'Delete', 'Ingredient', g.Ingredient_ID, g, null);
     await conn.query('DELETE FROM Ingredient WHERE Ingredient_ID = ?', [g.Ingredient_ID]);
   });
-  res.json({ ok: true, message: `${g.Ingredient_Name} removed from the register` });
+  res.json({ ok: true, message: `${g.Ingredient_Name} removed from the inventory` });
 });
 
 // ---------- daily work (every role) ----------

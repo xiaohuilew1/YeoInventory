@@ -82,7 +82,7 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
   });
 
   // name: not already in this company's register (Ingredient_Name is unique per company)
-  if (!e.aName && ctx.names.some(n => sameName(n, get(f, 'aName')))) e.aName = 'This ingredient is already in your register';
+  if (!e.aName && ctx.names.some(n => sameName(n, get(f, 'aName')))) e.aName = 'This ingredient is already in your inventory';
 
   // category and storage location: one of the company's own (added under Manage categories / locations)
   if (!ctx.categories.length) e.aCat = 'Add a category first · Manage categories';

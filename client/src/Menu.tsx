@@ -595,7 +595,7 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
             })}
           </div>
           <button type="button" className="addrow" onClick={addRow}>+ Add ingredient</button>
-          <p className="micro">{ctx.ingredients.length ? 'Missing an ingredient · ' : 'No ingredients in the register yet · '}
+          <p className="micro">{ctx.ingredients.length ? 'Missing an ingredient · ' : 'No ingredients in the inventory yet · '}
             <a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); newIngredient(null); }}>
               {ctx.ingredients.length ? 'Add a new ingredient' : 'Add the first one'}
             </a>

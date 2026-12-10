@@ -359,7 +359,7 @@ export default function Ingredients({ me }: { me: User }) {
           </div>
         </div>
         <div className="tblwrap">
-          <table aria-label="Ingredient register">
+          <table aria-label="Ingredient inventory">
             <thead><tr>
               <th>Ingredient</th><th>Current stock</th><th>Expiry status</th><th>Minimum level</th><th>Location</th><th>Supplier</th><th style={{ textAlign: 'right' }}>Actions</th>
             </tr></thead>
@@ -421,7 +421,7 @@ export default function Ingredients({ me }: { me: User }) {
             <div className="mb" style={{ paddingTop: 24 }}>
               <div className="dlg-icon" style={{ background: 'var(--chip)', color: 'var(--ink2)' }}><Icon d={P.archive} size={18} /></div>
               <h2 id="mArchT" style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 700 }}>Archive <span>{target.name.toLowerCase()}</span>?</h2>
-              <p className="dlgp">It leaves the register and recipes can no longer use it. Its history stays · find it under the Archived filter and restore it any time.</p>
+              <p className="dlgp">It leaves the inventory and recipes can no longer use it. Its history stays · find it under the Archived filter and restore it any time.</p>
               <div className="dbtns">
                 <button className="btn btn-ghost" style={{ padding: '11px 20px', fontSize: 13 }} onClick={modal.close}>Cancel</button>
                 <button className="btn btn-dark" onClick={() => { modal.close(); setArchived(target, true); }}>Archive ingredient</button>
