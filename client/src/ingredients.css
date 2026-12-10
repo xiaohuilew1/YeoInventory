@@ -381,6 +381,19 @@ html[data-theme="dark"] .clist{background:#24252c}
 .ordiv2::before,.ordiv2::after{content:"";flex:1;height:1px;background:var(--stroke)}
 .adjprev{font-size:13px;color:var(--ink2);text-align:center;margin-top:8px;min-height:16px}
 .adjprev b{font-weight:700}
+/* Receive delivery: an approved purchase order waiting for this ingredient (Receive now fills in the form); the
+   selected one has a dark outline. A line with words in it separates the cards from the form below. */
+.pocard{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--stroke);border-radius:13px;background:var(--field);cursor:pointer;transition:border-color .2s ease,box-shadow .2s ease}
+.pocard + .pocard{margin-top:8px}
+.pocard.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.pocard .poic{width:32px;height:32px;flex-shrink:0;border-radius:9px;background:var(--chip);border:1px solid var(--stroke);display:flex;align-items:center;justify-content:center;color:var(--ink2)}
+.pocard .potx{flex:1;min-width:0;font-size:13px;line-height:1.5}
+.pocard .potx b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pocard .potx div{font-size:11px;color:var(--ink3)}
+.pocard .potx div.late{color:var(--red);font-weight:600}
+.pocard .btn{flex-shrink:0;padding:8px 14px;font-size:13px}
+.ordiv{display:flex;align-items:center;gap:10px;margin:16px 0 14px;font-size:11px;font-weight:600;color:var(--ink3);white-space:nowrap}
+.ordiv::before,.ordiv::after{content:"";flex:1;height:1px;background:var(--hair)}
 .dlg-icon{width:42px;height:42px;border-radius:13px;background:var(--redbg);display:flex;align-items:center;justify-content:center;color:var(--red);margin-bottom:14px}
 .dlgp{margin:9px 0 0;font-size:13px;line-height:1.6;color:var(--ink2)}
 .dlgp b{color:var(--ink);font-weight:600}

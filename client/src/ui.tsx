@@ -220,6 +220,7 @@ export const P = {
   tick: 'M2.5 8.5L6 12l7.5-8',
   plus: 'M8 3v10M3 8h10',
   search: 'M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.4 10.4l3.1 3.1',
+  truck: 'M1.5 4.5h7v6h-7zM8.5 6.5h3.2l1.8 2v2h-5M5.5 12.1a1.3 1.3 0 11-2.6 0 1.3 1.3 0 012.6 0zM12.9 12.1a1.3 1.3 0 11-2.6 0 1.3 1.3 0 012.6 0z',
 };
 export const stroke = (w: number): CSSProperties => ({ fill: 'none', stroke: 'currentColor', strokeWidth: w, strokeLinecap: 'round', strokeLinejoin: 'round' });
 export const Icon = ({ d, size, w = 1.3 }: { d: string; size: number; w?: number }) => (

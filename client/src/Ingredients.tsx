@@ -30,10 +30,13 @@ import { COUNT_CORRECTION, type MovementType } from '../../shared/codes';
 // ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier). A batch is shown by its number
 // ("Batch #2", counted per ingredient), and only while it has stock left; poNo is the purchase order it came on.
 type Batch = { id: string; no: number; received: string; expires: string | null; received_qty: number; qty: number; poNo: string | null };
+// an approved purchase order still waiting for this ingredient's delivery (the "Receive now" cards of Update stock;
+// sent to the business owner and administrators only): its quantity ordered and expected delivery date
+type ApprovedPo = { poId: string; poNo: string; supplier: string; qty: number; expected: string };
 type Ingredient = {
   id: string; name: string; unit: string; qty: number; min: number; cost: number; location: string; category: string;
   supplierId: string; supplier: string; archived: boolean; unitLocked: boolean; canDelete: boolean; activeItems: number;
-  batches: Batch[]; expiry: string | null;
+  batches: Batch[]; expiry: string | null; approvedPos?: ApprovedPo[];
 };
 type Data = { ingredients: Ingredient[]; categories: Category[]; locations: Category[]; suppliers: { id: string; name: string }[] };
 export type IngredientsData = Data;
@@ -110,6 +113,12 @@ export default function Ingredients({ me }: { me: User }) {
     if (r.ok) setData(r.data);
   }
   useEffect(() => { load(); }, []);
+  // another window may have changed the stock or a purchase order: load again when this tab is shown again
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, []);
 
   // entrance animation once the page has its data
   const ready = !!data;
@@ -417,7 +426,7 @@ export default function Ingredients({ me }: { me: User }) {
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
         {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
-        {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} />}
+        {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} reload={load} />}
         {modal.name === 'cats' && (
           <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
             items={ingredients.map(g => ({ id: g.id, name: g.name, listId: listId(data.categories, g.category) }))}
@@ -682,13 +691,25 @@ type Mode = 'in' | 'out' | 'count';
 // a note or reason of a stock update holds 255 characters (Stock_Movement.Note and Reason)
 const NOTE_MAX = 255;
 
-function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; saved: (msg: string) => void }) {
+// when an approved purchase order is due: "arriving today", "arriving in 3 days", "expected 17 Dec 2026", "2 days late"
+function arriving(expected: string) {
+  const days = daysUntil(expected);
+  if (days < 0) return `${-days} day${days === -1 ? '' : 's'} late`;
+  if (days > 7) return `expected ${fmtDate(expected)}`;
+  return 'arriving ' + relDay(days);
+}
+
+function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => void; saved: (msg: string) => void; reload: () => void }) {
   const [mode, setMode] = useState<Mode>('in');
-  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included)
-  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: '', adjOther: '', adjNote: '', cntQty: '', cntReason: '' });
+  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included).
+  // adjPo: the approved purchase order this delivery is received against ("Receive now"; empty: a delivery by hand)
+  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: '', adjOther: '', adjNote: '', adjPo: '', cntQty: '', cntReason: '' });
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
   const { typesPast, pastesPast, edited } = useLimit(NOTE_MAX);
+  const pos = g.approvedPos ?? [];
+  const picked = pos.find(p => p.poId === f.adjPo);
+  const [filled, setFilled] = useState({ qty: '', note: '' });   // what "Receive now" put in Quantity received and Note
 
   // update a field and clear its error (unless a paste that was cut short at 255 characters has just set it)
   function set(id: string, value: string) {
@@ -708,8 +729,26 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
     onBlur: () => setF(p => ({ ...p, [id]: cleanIngredient(p)[id] })),
   });
 
-  // switch between receiving, wastage and a stock count
+  // "Receive now": the card is selected, and the quantity ordered and the PO number fill in Quantity received and Note
+  // (both can still be changed; nothing is saved yet). Pressing the selected card again lets it go.
+  function pickPo(p: ApprovedPo) {
+    if (p.poId === f.adjPo) return dropPo();
+    const fill = { qty: String(p.qty), note: p.poNo };
+    setF(x => ({ ...x, adjPo: p.poId, adjQty: fill.qty, adjNote: fill.note }));
+    setFilled(fill);
+    setErrors(({ adjQty: _, adjNote: __, adjPo: ___, ...rest }) => rest);
+  }
+  // no purchase order any more: what the card filled in goes too, unless it was changed
+  function dropPo() {
+    setF(x => ({ ...x, adjPo: '', adjQty: x.adjQty === filled.qty ? '' : x.adjQty, adjNote: x.adjNote === filled.note ? '' : x.adjNote }));
+    setErrors(({ adjQty: _, adjPo: __, ...rest }) => rest);
+  }
+  // the selected purchase order was received or cancelled in another window (the page loaded again): let it go
+  useEffect(() => { if (f.adjPo && !picked) dropPo(); }, [pos.map(p => p.poId).join()]);
+
+  // switch between receiving, wastage and a stock count (a selected purchase order is only for receiving)
   function switchMode(m: Mode) {
+    if (f.adjPo) dropPo();
     setMode(m);
     setErrors({});
   }
@@ -724,7 +763,8 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
   async function confirm() {
     const clean = cleanIngredient(f);
     setF(clean);
-    const local = mode === 'in' ? checkReceive(clean) : mode === 'out' ? checkRemove(clean, g.unit, g.batches) : checkCount(clean, g.qty);
+    const local = mode === 'in' ? checkReceive(clean, picked && { qty: picked.qty, unit: g.unit })
+      : mode === 'out' ? checkRemove(clean, g.unit, g.batches) : checkCount(clean, g.qty);
     if (hasErrors(local)) {
       setErrors(local);
       return document.getElementById(Object.keys(local)[0])?.focus();
@@ -734,6 +774,12 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
     const body = mode === 'count' ? { cntQty: clean.cntQty, cntReason: clean.cntReason } : clean;
     const r = await send('POST', `/${g.id}/${path}`, body);
     setBusy(false);
+    // the purchase order was received or cancelled meanwhile: say so, let it go, and show the cards as they are now
+    if (!r.ok && r.data.adjPo) {
+      dropPo();
+      setErrors({ adjPo: r.data.error });
+      return reload();
+    }
     if (!r.ok) return setErrors(r.data.errors ?? { [mode === 'count' ? 'cntQty' : 'adjQty']: r.data.error || 'Something went wrong. Try again.' });
     saved(r.data.message);
   }
@@ -764,8 +810,33 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
           </Field>
         )}
 
+        {/* approved purchase orders waiting for this ingredient, earliest expected first: Receive now fills in the form */}
+        {mode === 'in' && pos.length > 0 && <>
+          <div role="group" aria-label="Approved purchase orders">
+            {pos.map(p => {
+              const on = p.poId === f.adjPo;
+              return (
+                <div key={p.poId} className={'pocard' + (on ? ' on' : '')} onClick={() => pickPo(p)}>
+                  <span className="poic"><Icon d={P.truck} size={15} /></span>
+                  <div className="potx">
+                    <b>{p.poNo} · {p.supplier}</b>
+                    <div className={daysUntil(p.expected) < 0 ? 'late' : undefined}>{fmtQty(p.qty)} {g.unit} ordered · {arriving(p.expected)}</div>
+                  </div>
+                  <button type="button" className={'btn ' + (on ? 'btn-ghost' : 'btn-dark')} aria-pressed={on}>
+                    {on ? <><Icon d={P.tick} size={12} w={1.8} />Selected</> : 'Receive now'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <p className="micro">Approved purchase orders add the stock for you. Tap Receive now to fill in the quantity.</p>
+        </>}
+        {mode === 'in' && errors.adjPo && <p className="ferr" style={{ display: 'block' }}>{errors.adjPo}</p>}
+        {mode === 'in' && pos.length > 0 && <div className="ordiv">or record another delivery</div>}
+
         {mode !== 'count' ? (
-          <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity wasted'} error={errors.adjQty}>
+          <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity wasted'} error={errors.adjQty}
+            after={mode === 'in' && picked && <p className="micro">Receiving against {picked.poNo} · {fmtQty(picked.qty)} {g.unit} ordered</p>}>
             <input className="fld num" id="adjQty" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...box('adjQty')} />
           </Field>
         ) : <>
