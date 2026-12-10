@@ -3,7 +3,7 @@
 // each role only the kinds it can act on.
 import { Router } from 'express';
 import type { Pool, PoolConnection } from 'mysql2/promise';
-import { db, type Person } from './db';
+import { db, batchNoSql, type Person } from './db';
 import { fmtQty } from '../shared/ingredients';
 import { COUNT_CORRECTION } from '../shared/codes';
 
@@ -79,11 +79,11 @@ export async function dailyChecks() {
     }
     // every batch that has expired with stock still in it (once per batch)
     const [gone] = await db.query<any[]>(
-      `SELECT b.Batch_ID AS batch, i.Ingredient_Name AS name, i.Unit AS unit, b.Quantity_Remaining AS qty, b.Expiry_Date AS expiry
+      `SELECT ${batchNoSql('b')} AS no, i.Ingredient_Name AS name, i.Unit AS unit, b.Quantity_Remaining AS qty, b.Expiry_Date AS expiry
        FROM Batch b JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID
        WHERE i.Business_Owner_ID = ? AND b.Quantity_Remaining > 0 AND b.Expiry_Date < CURDATE()`, [id]);
     for (const b of gone) {
-      await notify(db, { company: id, type: 'exp', severity: 'r', title: `${b.name} batch ${b.batch} has expired`,
+      await notify(db, { company: id, type: 'exp', severity: 'r', title: `${b.name} Batch #${b.no} has expired`,
         body: `${fmtQty(b.qty)} ${b.unit} left · expired ${day(b.expiry)} · record it as wastage`, link: '/ingredients' }, { by: 'title', hours: null });
     }
     // yesterday's wastage more than twice the daily average of the 28 days before it

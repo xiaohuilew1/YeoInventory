@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, MAX_QTY, type Person } from './db';
+import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, batchNoSql, batchLabel, MAX_QTY, type Person } from './db';
 import { readForm, hasErrors, Form, cleanText, noSpaces } from '../shared/validate';
 import { checkIngredient, cleanIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
 import { listRoutes, listItems, type ListOptions } from './common';
@@ -89,26 +89,25 @@ router.get('/', async (req, res) => {
               WHERE r.Ingredient_ID = i.Ingredient_ID AND m.Status = 'Active') AS activeItems
      FROM Ingredient i JOIN Supplier s ON s.Supplier_ID = i.Supplier_ID
      WHERE i.Business_Owner_ID = ? ORDER BY i.Ingredient_Name`, [companyId]);
-  // a used-up batch shows the day its last stock went out
+  // the batches with stock left, each with its number ("Batch #2") and the purchase order it came on (PO000004)
   const [batches] = await db.query<any[]>(
-    `SELECT b.Batch_ID AS id, b.Ingredient_ID AS ingredientId, b.Received_Date AS received, b.Expiry_Date AS expires,
-            b.Quantity_Received AS received_qty, b.Quantity_Remaining AS qty, b.PO_ID AS poId,
-            IF(b.Quantity_Remaining = 0, (SELECT MAX(m.Movement_Date) FROM Stock_Movement m WHERE m.Batch_ID = b.Batch_ID), NULL) AS usedUp
-     FROM Batch b JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID
-     WHERE i.Business_Owner_ID = ? ORDER BY b.Expiry_Date IS NULL, b.Expiry_Date, b.Received_Date, b.Batch_ID`, [companyId]);
+    `SELECT b.Batch_ID AS id, ${batchNoSql('b')} AS no, b.Ingredient_ID AS ingredientId, b.Received_Date AS received,
+            b.Expiry_Date AS expires, b.Quantity_Received AS received_qty, b.Quantity_Remaining AS qty, p.PO_No AS poNo
+     FROM Batch b JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID LEFT JOIN Purchase_Order p ON p.PO_ID = b.PO_ID
+     WHERE i.Business_Owner_ID = ? AND b.Quantity_Remaining > 0
+     ORDER BY b.Expiry_Date IS NULL, b.Expiry_Date, b.Received_Date, b.Batch_ID`, [companyId]);
   const [suppliers] = await db.query<any[]>(
     "SELECT Supplier_ID AS id, Supplier_Name AS name FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Supplier_Name", [companyId]);
 
-  // give each ingredient its open batches (the one that expires first sets the expiry status) and its last 5 used-up ones
+  // give each ingredient its batches with stock left (the one that expires first sets the expiry status); a used-up
+  // batch is no longer listed
   for (const g of ingredients) {
-    const mine = batches.filter(b => b.ingredientId === g.id);
     g.archived = !!g.archived;
     g.unitLocked = !!g.unitLocked;
     g.canDelete = !!g.canDelete;
     g.activeItems = Number(g.activeItems);
-    g.batches = mine.filter(b => b.qty > 0);
+    g.batches = batches.filter(b => b.ingredientId === g.id).map(b => ({ ...b, no: Number(b.no) }));
     g.expiry = g.batches.find((b: any) => b.expires)?.expires ?? null;
-    g.done = mine.filter(b => b.qty <= 0).sort((a, b) => ((a.usedUp ?? '') < (b.usedUp ?? '') ? 1 : -1)).slice(0, 5);
   }
   res.json({
     ingredients, suppliers,
@@ -240,7 +239,7 @@ router.post('/:id/remove', async (req, res) => {
     const chosen = batches.filter(b => b.id === f.adjBatch);
     const reason = removalReason(f);
     await takeStock(conn, user, { type: 'Removal', ingredientId: g.Ingredient_ID, qty: Number(f.adjQty), batches: chosen, reason, note: f.adjNote?.trim() });
-    return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from ${chosen[0].id} · ${reason}` };
+    return { ok: true, message: `${fmtQty(Number(f.adjQty))} ${g.Unit} removed from ${await batchLabel(conn, chosen[0].id)} · ${reason}` };
   });
   if ('errors' in result) return res.status(400).json(result);
   res.json(result);
@@ -271,7 +270,7 @@ router.get('/:id/history', async (req, res) => {
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   const [rows] = await db.query<any[]>(
     `SELECT m.Movement_ID AS id, m.Movement_Type AS type, m.Quantity AS qty, m.Reason AS reason, m.Note AS note,
-            m.Movement_Date AS at, m.Batch_ID AS batch, o.Order_No AS orderNo, COALESCE(${whoSql('m')}, 'System') AS who
+            m.Movement_Date AS at, ${batchNoSql('b')} AS batchNo, o.Order_No AS orderNo, COALESCE(${whoSql('m')}, 'System') AS who
      FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID LEFT JOIN Orders o ON o.Order_ID = m.Order_ID
      WHERE b.Ingredient_ID = ? ORDER BY m.Movement_ID DESC LIMIT 500`, [g.Ingredient_ID]);
   res.json({ history: rows });

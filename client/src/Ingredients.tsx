@@ -20,12 +20,13 @@ import {
 const COMPACT = ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'cntQty'];
 import { COUNT_CORRECTION, type MovementType } from '../../shared/codes';
 
-// ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier)
-type Batch = { id: string; received: string; expires: string | null; received_qty: number; qty: number; poId: string | null; usedUp: string | null };
+// ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier). A batch is shown by its number
+// ("Batch #2", counted per ingredient), and only while it has stock left; poNo is the purchase order it came on.
+type Batch = { id: string; no: number; received: string; expires: string | null; received_qty: number; qty: number; poNo: string | null };
 type Ingredient = {
   id: string; name: string; unit: string; qty: number; min: number; cost: number; location: string; category: string;
   supplierId: string; supplier: string; archived: boolean; unitLocked: boolean; canDelete: boolean; activeItems: number;
-  batches: Batch[]; expiry: string | null; done: Batch[];
+  batches: Batch[]; expiry: string | null;
 };
 type Data = { ingredients: Ingredient[]; categories: Category[]; locations: Category[]; suppliers: { id: string; name: string }[] };
 export type IngredientsData = Data;
@@ -265,7 +266,7 @@ export default function Ingredients({ me }: { me: User }) {
                   const [chip, cls] = batchChip(b);
                   return (
                     <tr key={b.id}>
-                      <td className="num" style={{ fontWeight: 600 }}>{b.id}{b.id === uf && <span className="ufirst">Use first</span>}</td>
+                      <td className="num" style={{ fontWeight: 600 }}>Batch #{b.no}{b.id === uf && <span className="ufirst">Use first</span>}</td>
                       <td>{fmtDate(b.received)}</td><td>{b.expires ? fmtDate(b.expires) : 'No expiry'}</td>
                       <td className="num">{fmtQty(b.qty)} of {fmtQty(b.received_qty)} {g.unit}</td>
                       <td><span className={'bchip ' + cls}>{chip}</span></td>
@@ -754,7 +755,7 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
               <option value="">{g.batches.length ? 'Select a batch…' : 'No batches on hand'}</option>
               {g.batches.map(b => (
                 <option key={b.id} value={b.id}>
-                  {b.id} · {fmtQty(b.qty)} {g.unit} left · {b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}
+                  Batch #{b.no} · {fmtQty(b.qty)} {g.unit} left · {b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}
                 </option>
               ))}
             </select>
@@ -821,7 +822,7 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
 
 // a Stock_Movement: Restock (delivery, or a count that found more), Deduction (an order), Removal (wastage, or a
 // count that found less), Return (an edited or voided order put stock back)
-type Movement = { id: string; type: MovementType; qty: number; reason: string | null; note: string | null; orderNo: string | null; at: string; batch: string; who: string };
+type Movement = { id: string; type: MovementType; qty: number; reason: string | null; note: string | null; orderNo: string | null; at: string; batchNo: number; who: string };
 
 function DetailPanel({ g, open, close, edit, adjust, boss }:
   { g: Ingredient; open: boolean; close: () => void; edit: () => void; adjust: () => void; boss: boolean }) {
@@ -883,22 +884,13 @@ function DetailPanel({ g, open, close, edit, adjust, boss }:
                 return (
                   <div className="pbrow" key={b.id}>
                     <span className="bb num">{fmtQty(b.qty)} {g.unit}</span>
-                    <span className="bd">{b.id} · received {fmtDate(b.received)} · {b.expires ? `expires ${fmtDate(b.expires)}` : 'no expiry'}{b.poId ? ` · ${b.poId}` : ''}{b.id === uf && <span className="ufirst">Use first</span>}</span>
+                    <span className="bd">Batch #{b.no} · received {fmtDate(b.received)} · {b.expires ? `expires ${fmtDate(b.expires)}` : 'no expiry'}{b.poNo ? ` · ${b.poNo}` : ''}{b.id === uf && <span className="ufirst">Use first</span>}</span>
                     <span className={'bchip ' + cls}>{chip}</span>
                   </div>
                 );
               })}
               <div className="fifonote">Orders use the batch that expires first · expired batches are skipped.</div>
             </> : <div style={{ fontSize: 13, color: 'var(--ink3)', padding: '4px 0' }}>No batches on hand. Receiving a delivery will create one.</div>}
-            {g.done.length > 0 && <>
-              <div className="pt" style={{ marginTop: 16 }}>Finished batches</div>
-              {g.done.map(b => (
-                <div className="pbrow" key={b.id} style={{ opacity: 0.7 }}>
-                  <span className="bd">{b.id} · {fmtQty(b.received_qty)} {g.unit} received {fmtDate(b.received)}{b.usedUp ? ` · used up ${fmtDate(b.usedUp)}` : ''}</span>
-                  <span className="bchip" style={{ background: 'var(--chip)', color: 'var(--ink3)' }}>Used up</span>
-                </div>
-              ))}
-            </>}
           </div></div>
         )}
         {tab === 'history' && (
@@ -921,7 +913,7 @@ function DetailPanel({ g, open, close, edit, adjust, boss }:
                   <span className={'aic ' + cls}><Icon d={icon} size={12} w={cls === 'rec' ? 1.5 : 1.3} /></span>
                   <div>
                     <div className="pat">{text}{m.note ? ` · ${m.note}` : ''}</div>
-                    <div className="pam">{m.who === 'System' ? 'System' : firstName(m.who)} · {when(m.at)} · {m.batch}</div>
+                    <div className="pam">{m.who === 'System' ? 'System' : firstName(m.who)} · {when(m.at)} · Batch #{m.batchNo}</div>
                   </div>
                 </div>
               );

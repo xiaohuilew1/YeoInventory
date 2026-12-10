@@ -1,12 +1,12 @@
 // Reading the audit trail: Audit_Log keeps the action, ids and the changed columns as JSON; this turns each row
 // into the line the timeline shows, e.g. "Rice · minimum level 3 kg → 5 kg".
 import { Router } from 'express';
-import { db, whoSql } from './db';
+import { db, whoSql, batchNoSql } from './db';
 import { leadLabel, type TableName, type AuditAction } from '../shared/codes';
 import { fmtQty } from '../shared/ingredients';
 
 type Row = { id: string; action: AuditAction; table: TableName; record: string; old: any; new: any; who: string; actor: string; at: string };
-type Names = { ing: Map<string, { name: string; unit: string }>; dish: Map<string, string>; sup: Map<string, string>; order: Map<string, string>; po: Map<string, string>; person: Map<string, string> };
+type Names = { ing: Map<string, { name: string; unit: string }>; dish: Map<string, string>; sup: Map<string, string>; order: Map<string, string>; po: Map<string, string>; person: Map<string, string>; batch: Map<string, number> };
 
 // what each column is called in a sentence
 const LABELS: Record<string, string> = {
@@ -86,8 +86,9 @@ function describe(r: Row, names: Names) {
   switch (r.table) {
     case 'Ingredient': return `${names.ing.get(r.record)?.name ?? v.Ingredient_Name ?? r.record} · ${done ?? 'new ingredient'}`;
     case 'Batch': {
-      const g = ing(v.Ingredient_ID ?? '');
-      return `${g.name} · ${done ? `batch ${r.record} · ${done}` : `new batch ${r.record} · ${fmtQty(v.Quantity_Received)} ${g.unit}, ${v.Expiry_Date ? 'expires ' + v.Expiry_Date : 'no expiry'}`}`;
+      // "Batch #2" (a batch whose ingredient was deleted has no number any more)
+      const g = ing(v.Ingredient_ID ?? ''), no = names.batch.get(r.record), label = no ? `Batch #${no}` : 'batch';
+      return `${g.name} · ${done ? `${label} · ${done}` : `new ${label} · ${fmtQty(v.Quantity_Received)} ${g.unit}, ${v.Expiry_Date ? 'expires ' + v.Expiry_Date : 'no expiry'}`}`;
     }
     case 'Menu_Item': return `${names.dish.get(r.record) ?? v.Item_Name ?? r.record} · ${done ?? 'new menu item'}`;
     case 'Recipe_Line': {
@@ -146,6 +147,8 @@ export async function auditRows(companyId: string, tables: TableName[], limit: n
     'SELECT PO_ID AS id, PO_No AS name FROM Purchase_Order WHERE Business_Owner_ID = ?', [companyId]);
   const orderIds = [...new Set(list.flatMap(r => [r.table === 'Orders' || r.table === 'Order_Item' ? r.record.split(',')[0] : '', (r.new ?? r.old)?.Order_ID ?? '']).filter(Boolean))];
   const [orders] = orderIds.length ? await db.query<any[]>('SELECT Order_ID AS id, Order_No AS name FROM Orders WHERE Order_ID IN (?)', [orderIds]) : [[]];
+  const batchIds = [...new Set(list.filter(r => r.table === 'Batch').map(r => r.record))];
+  const [batches] = batchIds.length ? await db.query<any[]>(`SELECT b.Batch_ID AS id, ${batchNoSql('b')} AS no FROM Batch b WHERE b.Batch_ID IN (?)`, [batchIds]) : [[]];
   const [people] = await db.query<any[]>(
     `SELECT Administrator_ID AS id, Admin_Name AS name FROM Administrator WHERE Business_Owner_ID = ?
      UNION ALL SELECT General_Staff_ID, Staff_Name FROM General_Staff WHERE Business_Owner_ID = ?`, [companyId, companyId]);
@@ -153,6 +156,7 @@ export async function auditRows(companyId: string, tables: TableName[], limit: n
     person: new Map(people.map(r => [r.id, r.name])),
     ing: new Map(ing.map(r => [r.id, r])), dish: new Map(dish.map(r => [r.id, r.name])), sup: new Map(sup.map(r => [r.id, r.name])),
     order: new Map((orders as any[]).map(r => [r.id, r.name])), po: new Map(po.map(r => [r.id, r.name])),
+    batch: new Map((batches as any[]).map(r => [r.id, Number(r.no)])),
   };
   // the system's own changes (see systemActor) and a staff account that locked itself after 3 wrong tries show as "System"
   const system = (r: Row) => (r.new ?? r.old)?.By === 'System'

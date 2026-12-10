@@ -117,6 +117,16 @@ export const whoSql = (alias: string) =>
             (SELECT Admin_Name FROM Administrator WHERE Administrator_ID = ${alias}.Administrator_ID),
             (SELECT Staff_Name FROM General_Staff WHERE General_Staff_ID = ${alias}.General_Staff_ID))`;
 
+// ---------- batch numbers ----------
+
+// A batch is shown as "Batch #2", never by its id: its place among its ingredient's batches in the order they came in
+// (Batch_ID order). Used-up batches still count, so a batch keeps its number. `b` is the Batch alias in the query.
+export const batchNoSql = (b: string) => `(SELECT COUNT(*) FROM Batch bn WHERE bn.Ingredient_ID = ${b}.Ingredient_ID AND bn.Batch_ID <= ${b}.Batch_ID)`;
+export async function batchLabel(conn: PoolConnection, batchId: string) {
+  const [[r]] = await conn.query<any[]>(`SELECT ${batchNoSql('b')} AS no FROM Batch b WHERE b.Batch_ID = ?`, [batchId]);
+  return r ? `Batch #${r.no}` : 'a batch';
+}
+
 // ---------- audit trail ----------
 
 // each audited table's primary key columns (a two-column key is written "M0001,I0002" in Record_ID)
