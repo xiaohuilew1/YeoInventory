@@ -1,5 +1,5 @@
 // Small pieces every module page shares: icons, form field, modal + toast plumbing,
-// the "Manage categories" modal and the audit trail modal (markup from the design mocks).
+// the "Manage categories" modal and the audit trail timeline (markup from the design mocks).
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, CSSProperties, KeyboardEvent as KeyEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -435,39 +435,7 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
 const AUDIT_ICON: Record<string, string> = { Create: P.plus, Update: P.pencil, Delete: P.trash };
 const AUDIT_CLASS: Record<string, string> = { Create: 'g', Update: 'a', Delete: 'r' };
 
-export function AuditModal({ base, subtitle, close }: { base: string; subtitle: string; close: () => void }) {
-  const [rows, setRows] = useState<{ id: string; who: string; action: string; detail: string; at: string }[] | null>(null);
-
-  // read the module's audit trail from the database, newest first
-  useEffect(() => { call(base, 'GET', '/audit').then(r => setRows(r.ok ? r.data.audit : [])); }, []);
-
-  return (
-    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAuditT">
-      <div className="mh">
-        <div><h2 id="mAuditT">Audit trail</h2><div className="ms">{subtitle}</div></div>
-        <CloseButton close={close} />
-      </div>
-      <div className="mb"><div>
-        {rows && !rows.length && (
-          <div className="empty" style={{ padding: '24px 10px' }}>
-            <div className="t">Nothing recorded yet</div>
-            <div className="s">Every add, edit and delete will show up here.</div>
-          </div>
-        )}
-        {rows?.map(x => (
-          <div className="actrow" key={x.id}>
-            <span className={'ic ' + AUDIT_CLASS[x.action]}><Icon d={AUDIT_ICON[x.action]} size={13} w={x.action === 'Update' ? 1.3 : 1.5} /></span>
-            <div className="tx"><b>{x.detail}</b><div className="tm">{when(x.at)} · {firstName(x.who)}</div></div>
-            <span className={'abdg ' + AUDIT_CLASS[x.action]}><i></i>{label(AUDIT_LABEL, x.action)}</span>
-          </div>
-        ))}
-      </div></div>
-    </div>
-  );
-}
-
-// ---------- audit trail as a timeline (orders, suppliers) ----------
-
+// the audit trail as a timeline of full-width cards (every module's audit page)
 // "Pang [Edit] PO-0013 · approved": who, the action badge, the record in bold, then the rest
 export function AuditTimeline({ base, backLabel, subtitle, back, style }:
   { base: string; backLabel: string; subtitle: string; back: () => void; style?: CSSProperties }) {

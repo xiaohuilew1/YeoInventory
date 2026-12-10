@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, manages } from './api';
-import { call, rm, useModal, useLeave, changed, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen, typed, type Guard } from './ui';
+import { call, rm, useModal, useLeave, changed, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditTimeline, Toast, Category, Layer, layerOpen, typed, type Guard } from './ui';
 import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
 import { Form, hasErrors, cleanText } from '../../shared/validate';
 import { fmtQty } from '../../shared/ingredients';
@@ -52,7 +52,8 @@ export default function Menu({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
   const [filter, setFilter] = useState({ q: '', cats: [] as string[], avs: [] as string[], pmin: '', pmax: '' });
   const [fpop, setFpop] = useState(false);
-  const modal = useModal<'view' | 'edit' | 'cats' | 'del' | 'arch' | 'audit'>();
+  const [page, setPage] = useState<'main' | 'audit'>('main');    // the menu, or the audit trail in its place
+  const modal = useModal<'view' | 'edit' | 'cats' | 'del' | 'arch'>();
   const [targetId, setTargetId] = useState<string | null>(null); // the dish the open modal is about
   const [editing, setEditing] = useState<Dish | null>(null);     // null = adding a new dish
   const { toast, el: toastEl } = useToast(3000);
@@ -100,7 +101,7 @@ export default function Menu({ me }: { me: User }) {
   // ---------- actions ----------
 
   // open a modal about a dish
-  function openModal(name: 'view' | 'edit' | 'cats' | 'del' | 'arch' | 'audit', d: Dish | null = null) {
+  function openModal(name: 'view' | 'edit' | 'cats' | 'del' | 'arch', d: Dish | null = null) {
     if (d) setTargetId(d.id);
     if (name === 'edit') setEditing(d);
     modal.open(name);
@@ -210,7 +211,7 @@ export default function Menu({ me }: { me: User }) {
       </div>
 
       {/* search, filter, audit trail */}
-      <div className="gridhead" style={{ '--d': '.28s' } as CSSProperties}>
+      <div className="gridhead" style={{ '--d': '.28s' } as CSSProperties} hidden={page !== 'main'}>
         <div className="search-tbl">
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
           <input type="text" placeholder="Search by name…" aria-label="Search the menu by name" value={filter.q} onChange={e => setFilter({ ...filter, q: e.target.value })} />
@@ -249,14 +250,14 @@ export default function Menu({ me }: { me: User }) {
           </div>
         </div>
         {boss && (
-          <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => openModal('audit')}>
+          <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => setPage('audit')}>
             <Icon d={P.clock} size={13} />View audit trail
           </button>
         )}
       </div>
 
       {/* the menu grid (a new key when the filters change replays the entrance, like the mock) */}
-      <div className="mgrid" key={JSON.stringify([filter.cats, filter.avs])}>
+      <div className="mgrid" key={JSON.stringify([filter.cats, filter.avs])} hidden={page !== 'main'}>
         {!data.dishes.length ? (
           <div className="empty">
             <div className="t">No dishes yet</div>
@@ -270,6 +271,12 @@ export default function Menu({ me }: { me: User }) {
         )}
       </div>
 
+      {/* the audit trail (full view instead of the menu) */}
+      {page === 'audit' && (
+        <AuditTimeline base="/api/menu" backLabel="Back to menu"
+          subtitle="Every menu item, recipe and category change, newest first." back={() => setPage('main')} />
+      )}
+
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
         {modal.name === 'view' && target && (
@@ -278,7 +285,6 @@ export default function Menu({ me }: { me: User }) {
         )}
         {modal.name === 'edit' && <DishModal data={data} ings={ings} editing={editing} close={modal.close} guard={modal.guard} toast={toast} saved={msg => saved(msg, 800)} reload={load} />}
         {modal.name === 'cats' && <MenuCategories data={data} close={modal.close} reload={load} toast={toast} />}
-        {modal.name === 'audit' && <AuditModal base="/api/menu" subtitle="Who added, edited or deleted menu items." close={modal.close} />}
         {modal.name === 'arch' && target && (
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mArchT" style={{ width: 'min(400px,100%)' }}>
             <div className="mh">
