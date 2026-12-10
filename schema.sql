@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS Supplier (
   CONSTRAINT su_contact CHECK (CHAR_LENGTH(Contact_Person) BETWEEN 2 AND 100 AND Contact_Person REGEXP '^[[:alpha:] /@''.-]+$'),
   CONSTRAINT su_phone CHECK (Phone_No REGEXP '^[+][1-9][0-9]{6,14}$'),
   CONSTRAINT su_email CHECK (CHAR_LENGTH(Email) BETWEEN 6 AND 254 AND Email REGEXP '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'),
+  -- stored in lower case, like the account emails (an older database gets this rule on start: see setupDatabase)
+  CONSTRAINT su_email_lower CHECK (Email COLLATE utf8mb4_bin = LOWER(Email)),
   CONSTRAINT su_lead CHECK (Lead_Time_Days BETWEEN 0 AND 90),
   CONSTRAINT su_terms CHECK (Payment_Terms COLLATE utf8mb4_bin IN ('COD', 'Net 7', 'Net 14', 'Net 30')),
   CONSTRAINT su_status CHECK (Status COLLATE utf8mb4_bin IN ('Active', 'Archived'))

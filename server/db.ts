@@ -25,7 +25,21 @@ export async function setupDatabase() {
   const conn = await mysql.createConnection({ ...server, multipleStatements: true });
   const sql = fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
   await conn.query(sql.replace(/\byeo_inventory\b/g, database));
+  await supplierEmailRule(conn, database);
   await conn.end();
+}
+
+// A Supplier table made before supplier emails had to be lower case keeps its old shape (CREATE TABLE IF NOT EXISTS),
+// so the rule is added once here: first every old email in lower case, then the CHECK (in that order, or a supplier
+// saved with capital letters would stop the CHECK from being added).
+async function supplierEmailRule(conn: mysql.Connection, database: string) {
+  await conn.query(`UPDATE \`${database}\`.Supplier SET Email = LOWER(Email) WHERE Email COLLATE utf8mb4_bin <> LOWER(Email)`);
+  const [[rule]] = await conn.query<any[]>(
+    `SELECT COUNT(*) AS n FROM information_schema.TABLE_CONSTRAINTS
+     WHERE CONSTRAINT_SCHEMA = ? AND LOWER(TABLE_NAME) = 'supplier' AND CONSTRAINT_NAME = 'su_email_lower'`, [database]);
+  if (!Number(rule.n)) {
+    await conn.query(`ALTER TABLE \`${database}\`.Supplier ADD CONSTRAINT su_email_lower CHECK (Email COLLATE utf8mb4_bin = LOWER(Email))`);
+  }
 }
 
 // one shared pool of connections that every route uses
