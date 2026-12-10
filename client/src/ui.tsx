@@ -1,12 +1,13 @@
 // Small pieces every module page shares: icons, form field, modal + toast plumbing,
 // the "Manage categories" modal and the audit trail modal (markup from the design mocks).
-import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { ClipboardEvent, CSSProperties, KeyboardEvent as KeyEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { request } from './api';
 import { daysUntil } from '../../shared/ingredients';
 import { label, AUDIT_LABEL } from '../../shared/codes';
 import { cleanText, noSpaces } from '../../shared/schemas';
+import { listNameError } from '../../shared/validate';
 
 export type Toast = (msg: string, kind?: 'ok' | 'err' | 'nt') => void;
 // a category (plain text on each row): id is its name; system = one of the system's own list
@@ -241,50 +242,107 @@ type ListProps = {
   toast: Toast;
 };
 
-// add, rename and remove names (a name can only go while nothing uses it), and move items between them
+// a list name holds 50 characters (Category.Category_Name)
+const LIST_MAX = 50;
+
+// Add, rename and remove names (a name can only go while nothing uses it), and move items between them. Every error
+// shows in red under the row it is about, with that box in red, and clears on the next edit. A refused rename keeps
+// what was typed until it is put right, or Escape puts the old name back; Done waits for a rename that is still
+// being saved and stays open while one is refused.
 export function ListModal({ base, path, noun, list, items, plural, title, note, close, reload, toast }: ListProps) {
   const [editId, setEditId] = useState<string | null>(null); // the entry whose items are being moved
   const [newName, setNewName] = useState('');
+  const [newErr, setNewErr] = useState('');                         // under the New row
+  const [listErr, setListErr] = useState('');                       // a delete or a move that failed
+  const [drafts, setDrafts] = useState<Record<string, string>>({}); // rename boxes typed in: entry id → text
+  const [rowErr, setRowErr] = useState<Record<string, string>>({}); // refused renames: entry id → error
+  const renaming = useRef<Promise<boolean> | null>(null);           // the rename started when a box was last left
+  const keep = useRef('');                                          // the box whose next change keeps its error
   const editing = list.find(c => c.id === editId);
   const Noun = noun === 'location' ? 'Location' : 'Category';
   const plur = noun === 'location' ? 'locations' : 'categories';
+  const tooLong = `${Noun} name cannot exceed ${LIST_MAX} characters`;
 
-  // rename when the field is left (an empty name or no change puts the old name back)
-  async function rename(c: Category, input: HTMLInputElement) {
-    const name = cleanText(input.value);
-    if (!name || name === c.name) { input.value = c.name; return; }
+  // A box never holds more than 50 characters. Typing or pasting past that shows tooLong (a paste is cut to fit, and
+  // the change it makes keeps the message); the next edit clears it.
+  const over = (el: HTMLInputElement, adding: number) => el.value.length - ((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)) + adding > LIST_MAX;
+  const typesPast = (e: KeyEvent<HTMLInputElement>) => e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && over(e.currentTarget, 1);
+  function pastesPast(e: ClipboardEvent<HTMLInputElement>, box: string) {
+    const el = e.currentTarget;
+    if (!over(el, e.clipboardData.getData('text').length)) return false;
+    if (!over(el, 1)) keep.current = box;
+    return true;
+  }
+  // a change to a box clears its error, unless a paste that was cut short made it
+  const edited = (box: string) => { const kept = keep.current === box; keep.current = ''; return kept; };
+
+  // forget a rename: the box shows the saved name again
+  function dropRename(id: string) {
+    setDrafts(({ [id]: _, ...rest }) => rest);
+    setRowErr(({ [id]: _, ...rest }) => rest);
+    renaming.current = null;
+  }
+
+  // rename when the box is left; false while the name is refused (the box keeps the cleaned text)
+  async function rename(c: Category) {
+    const typedName = drafts[c.id];
+    if (typedName === undefined) return true;
+    const name = cleanText(typedName);
+    if (name === c.name) { dropRename(c.id); return true; }
+    const refuse = (error: string) => { setDrafts(d => ({ ...d, [c.id]: name })); setRowErr(r => ({ ...r, [c.id]: error })); return false; };
+    const error = listNameError(noun, name, list.filter(x => x.id !== c.id).map(x => x.name));
+    if (error) return refuse(error);
     const r = await call(base, 'PUT', `${path}/${encodeURIComponent(c.id)}`, { name });
-    if (!r.ok) { input.value = c.name; return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
+    if (!r.ok) return refuse(r.data.error || 'Something went wrong. Try again.');
     await reload();
+    dropRename(c.id);
     toast(`“${c.name}” renamed to “${name}”`);
+    return true;
   }
 
   // remove a name nothing uses
   async function remove(c: Category) {
+    setListErr('');
     const r = await call(base, 'DELETE', `${path}/${encodeURIComponent(c.id)}`);
-    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
+    if (!r.ok) return setListErr(r.data.error || 'Something went wrong. Try again.');
     await reload();
+    dropRename(c.id);
     toast(`“${c.name}” removed`);
   }
 
   // add a name to the list
   async function add() {
     const name = cleanText(newName);
-    if (!name) return toast(`Give the new ${noun} a name`, 'err');
+    setNewName(name);
+    setListErr('');
+    const error = listNameError(noun, name, list.map(c => c.name));
+    if (error) return setNewErr(error);
     const r = await call(base, 'POST', path, { name });
-    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
+    if (!r.ok) return setNewErr(r.data.error || 'Something went wrong. Try again.');
     setNewName('');
+    setNewErr('');
     await reload();
     toast(`“${name}” added`);
   }
 
   // move one item to another entry of the list
   async function move(item: { id: string; name: string }, to: string) {
+    setListErr('');
     const r = await call(base, 'PUT', `/${item.id}/${noun}`, { to });
-    if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');
+    if (!r.ok) return setListErr(r.data.error || 'Something went wrong. Try again.');
     await reload();
     toast(`“${item.name}” moved to ${r.data.name}`);
   }
+
+  // Done: wait for a rename this click has just started (by leaving its box), and stay open while one is refused
+  async function done() {
+    const ok = await (renaming.current ?? true);
+    if (!ok || Object.keys(rowErr).length) return;
+    close();
+  }
+
+  // open or leave the list of items in one entry
+  const show = (id: string | null) => { setListErr(''); setEditId(id); };
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mCatsT">
@@ -298,26 +356,50 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
             <div>
               {!list.length && <div className="ceempty">No {plur} yet · add your first one below.</div>}
               {list.map(c => (
-                <div className="crow" key={c.id + c.name}>
-                  <input className="fld" defaultValue={c.name} maxLength={50} aria-label={`${Noun} name`}
-                    onBlur={e => rename(c, e.currentTarget)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-                  <span className="ccnt num">{c.count} {plural(c.count)}</span>
-                  <button type="button" className="ebtn" aria-label={`Move items of ${c.name}`} onClick={() => setEditId(c.id)}><Icon d={P.pencil} size={13} /></button>
-                  <button type="button" className="rm" aria-label={`Delete ${c.name}`} onClick={() => remove(c)}><Icon d={P.trash} size={13} /></button>
-                </div>
+                <Fragment key={c.id + c.name}>
+                  <div className="crow">
+                    <input className={'fld' + (rowErr[c.id] ? ' bad' : '')} value={drafts[c.id] ?? c.name} maxLength={LIST_MAX}
+                      aria-label={`${Noun} name`} aria-invalid={!!rowErr[c.id]}
+                      onChange={e => {
+                        const v = typed(e.target);
+                        setDrafts(d => ({ ...d, [c.id]: v }));
+                        if (!edited(c.id)) setRowErr(({ [c.id]: _, ...rest }) => rest);
+                      }}
+                      onBlur={() => { renaming.current = rename(c); }}
+                      onPaste={e => { if (pastesPast(e, c.id)) setRowErr(r => ({ ...r, [c.id]: tooLong })); }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                        // Escape cancels the rename (and leaves the popup open)
+                        else if (e.key === 'Escape' && drafts[c.id] !== undefined) { e.stopPropagation(); dropRename(c.id); }
+                        else if (typesPast(e)) setRowErr(r => ({ ...r, [c.id]: tooLong }));
+                      }} />
+                    <span className="ccnt num">{c.count} {plural(c.count)}</span>
+                    <button type="button" className="ebtn" aria-label={`Move items of ${c.name}`} onClick={() => show(c.id)}><Icon d={P.pencil} size={13} /></button>
+                    <button type="button" className="rm" aria-label={`Delete ${c.name}`} onClick={() => remove(c)}><Icon d={P.trash} size={13} /></button>
+                  </div>
+                  {rowErr[c.id] && <p className="lerr" role="alert">{rowErr[c.id]}</p>}
+                </Fragment>
               ))}
             </div>
             <div className="oline catadd" style={{ marginTop: 14 }}>
               <span>New {noun}:</span>
-              <input type="text" maxLength={50} aria-label={`New ${noun} name`} value={newName} onChange={e => setNewName(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
+              <input type="text" className={newErr ? 'bad' : undefined} maxLength={LIST_MAX} aria-label={`New ${noun} name`} aria-invalid={!!newErr} value={newName}
+                onChange={e => { setNewName(typed(e.target)); if (!edited('new')) setNewErr(''); }}
+                onBlur={() => setNewName(cleanText(newName))}
+                onPaste={e => { if (pastesPast(e, 'new')) setNewErr(tooLong); }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') { e.preventDefault(); add(); }
+                  else if (typesPast(e)) setNewErr(tooLong);
+                }} />
               <button type="button" className="btn btn-ghost" style={{ flex: '0 0 auto', padding: '9px 18px', fontSize: 13 }} onClick={add}>Add</button>
             </div>
-            <div className="mfoot" style={{ marginTop: 16 }}><button type="button" className="btn btn-dark" style={{ flex: 1 }} onClick={close}>Done</button></div>
+            {newErr && <p className="lerr" role="alert">{newErr}</p>}
+            {listErr && <p className="lerr" role="alert">{listErr}</p>}
+            <div className="mfoot" style={{ marginTop: 16 }}><button type="button" className="btn btn-dark" style={{ flex: 1 }} onClick={done}>Done</button></div>
           </div>
         ) : (
           <div>
-            <button type="button" className="cback" onClick={() => setEditId(null)}><Icon d={P.back} size={13} w={1.6} /><span>Back</span></button>
+            <button type="button" className="cback" onClick={() => show(null)}><Icon d={P.back} size={13} w={1.6} /><span>Back</span></button>
             <div className="cehead">{title} {editing.name}</div>
             <div>
               {items.filter(i => i.listId === editing.id).map(i => (
@@ -330,7 +412,8 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
               ))}
               {!editing.count && <div className="ceempty">Nothing uses this {noun}. You can go back and delete it.</div>}
             </div>
-            <p className="cenote">{note}</p>
+            {listErr && <p className="lerr" role="alert">{listErr}</p>}
+            {editing.count > 0 && <p className="cenote">{note}</p>}
           </div>
         )}
       </div>

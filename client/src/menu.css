@@ -280,6 +280,11 @@ input.nospin{-moz-appearance:textfield}
 .oline span{flex-shrink:0}
 .oline input{flex:1;min-width:0;border:none;border-bottom:1.5px solid var(--stroke);background:transparent;font-size:13px;font-weight:600;color:var(--ink);padding:5px 2px;outline:none;border-radius:0;transition:border-color .2s ease}
 .oline input:focus{border-bottom-color:var(--ink)}
+/* an error in Manage categories / locations: red, under the row it is about, with that box in red */
+.lerr{margin:6px 4px 0;font-size:11px;color:var(--red);font-weight:600}
+.crow + .lerr{margin:-3px 4px 9px}
+.crow .fld.bad{border-color:var(--red)}
+.oline input.bad{border-bottom-color:var(--red)}
 .crow{display:flex;align-items:center;gap:10px;margin-bottom:9px}
 .crow .fld{flex:1;padding:10px 13px;font-size:13px}
 .crow .ccnt{width:72px;flex-shrink:0;text-align:right;font-size:11px;color:var(--ink3);font-weight:600}

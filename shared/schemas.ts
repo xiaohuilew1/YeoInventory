@@ -518,7 +518,7 @@ export const Category = z.object({
   Category_Type: z.enum(CATEGORY_TYPE),
   Category_Name: text({
     required: 'Give it a name', min: [MIN_TEXT, 'Category name must be at least 2 characters'],
-    max: [50, 'Keep the category name to 50 characters or fewer'], chars: [LIST_CHARS, LIST_CHARS_MSG],
+    max: [50, 'Category name cannot exceed 50 characters'], chars: [LIST_CHARS, LIST_CHARS_MSG],
   }),
   Business_Owner_ID: idFormat(ID.owner),
 });

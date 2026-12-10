@@ -5,8 +5,7 @@
 // Table and column names come from our own code, never from the request.
 import { Router } from 'express';
 import { db, transaction, logAudit, nextId, Person } from './db';
-import { readForm, cleanText, sameName } from '../shared/validate';
-import { Category, columnErrors } from '../shared/schemas';
+import { readForm, cleanText, listNameError } from '../shared/validate';
 import type { CategoryType } from '../shared/codes';
 
 export type ListOptions = {
@@ -29,16 +28,6 @@ export async function listItems(o: ListOptions, companyId: string) {
   return rows.map(r => ({ id: r.id as string, name: r.name as string, count: Number(r.count) }));
 }
 
-// a name typed for a list: the Category schema's rules, then not already in the list (capital letters ignored)
-export function listNameError(o: ListOptions, name: string, others: string[]) {
-  const e = columnErrors(Category, { Category_Name: name }).Category_Name;
-  const msg = (m: string) => (o.noun === 'location' ? m.replace('Category name', 'Location name').replace('category name', 'location name') : m);
-  if (!name) return o.noun === 'location' ? 'Give the new location a name' : 'Give the new category a name';
-  if (e) return msg(e);
-  if (others.some(x => sameName(x, name))) return o.noun === 'location' ? 'That location already exists' : 'That category already exists';
-  return '';
-}
-
 // add a name to a list (used by the routes below)
 async function addName(user: Person, o: ListOptions, name: string) {
   return transaction(async conn => {
@@ -54,7 +43,7 @@ export function listRoutes(router: Router, o: ListOptions) {
   router.post(o.path, async (req, res) => {
     const user: Person = res.locals.user;
     const name = cleanText(readForm(req.body).name);
-    const error = listNameError(o, name, (await listItems(o, user.company_id)).map(c => c.name));
+    const error = listNameError(o.noun, name, (await listItems(o, user.company_id)).map(c => c.name));
     if (error) return res.status(400).json({ error });
     const id = await addName(user, o, name);
     res.json({ ok: true, id, name, message: `${name} added` });
@@ -67,7 +56,7 @@ export function listRoutes(router: Router, o: ListOptions) {
     const item = list.find(c => c.id === req.params.id);
     if (!item) return res.status(404).json({ error: `That ${o.noun} no longer exists.` });
     const name = cleanText(readForm(req.body).name);
-    const error = listNameError(o, name, list.filter(c => c !== item).map(c => c.name));
+    const error = listNameError(o.noun, name, list.filter(c => c !== item).map(c => c.name));
     if (error) return res.status(400).json({ error });
     if (name === item.name) return res.json({ ok: true, message: 'Nothing changed' });
     await transaction(async conn => {

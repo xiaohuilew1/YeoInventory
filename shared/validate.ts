@@ -2,7 +2,7 @@
 // (instant feedback) and the API (the final say). Each returns { fieldId: 'message' } for every wrong field.
 // The column rules come from the table schemas (schemas.ts); messages are copied from design/login.html.
 import { countryOf } from './countries';
-import { Business_Owner, fieldErrors, emailPattern, phonePattern, PHONE_MESSAGE, MIN_TEXT, cleanText, noSpaces } from './schemas';
+import { Business_Owner, Category, fieldErrors, columnErrors, emailPattern, phonePattern, PHONE_MESSAGE, cleanText, noSpaces, sameName } from './schemas';
 import { BUSINESS_TYPES } from './codes';
 
 export type Form = Record<string, string>;
@@ -160,11 +160,13 @@ function ordered(e: Errors, order: string[]) {
   return out;
 }
 
-// a category name typed in "Manage categories" or under "Others": required, 2 to 50 characters, not a duplicate
-export function categoryNameError(name: string, others: string[]) {
-  if (!name) return 'Give the new category a name';
-  if (name.length < MIN_TEXT) return 'Category name must be at least 2 characters';
-  if (name.length > 50) return 'Keep the category name to 50 characters or fewer';
-  if (others.some(o => o.toLowerCase() === name.toLowerCase())) return 'That category already exists';
+// a name typed in "Manage categories" / "Manage locations" (cleaned): the Category schema's rules (required, 2 to 50
+// characters, letters, numbers, spaces and & - · only), then not already in the list (capital letters ignored)
+export function listNameError(noun: 'category' | 'location', name: string, others: string[]) {
+  const Noun = noun === 'location' ? 'Location' : 'Category';
+  if (!name) return `${Noun} name is required`;
+  const e = columnErrors(Category, { Category_Name: name }).Category_Name;
+  if (e) return e.replace('Category name', `${Noun} name`);
+  if (others.some(x => sameName(x, name))) return `This ${noun} already exists`;
   return '';
 }
