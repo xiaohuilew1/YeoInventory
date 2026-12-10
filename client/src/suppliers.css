@@ -227,6 +227,9 @@ tr.grphd .gcnt{font-size:11px;font-weight:600;color:var(--ink3)}
 .inbox .iamt{font-size:13px;font-weight:700;white-space:nowrap}
 .inbox .caught{font-size:13px;color:var(--ink3);padding:8px 0 2px}
 .acts{display:flex;gap:7px;justify-content:flex-end;white-space:nowrap}
+/* purchase orders: PDF, the next step, Edit and Cancel in fixed slots, so they line up from row to row */
+.acts.poacts{display:grid;grid-template-columns:auto 96px 30px 30px;align-items:center;justify-content:end}
+.acts.poacts > .btn:nth-child(2){width:100%;padding-left:8px;padding-right:8px}
 .acts .hoveract{opacity:0;transition:opacity .2s ease}
 tr:hover .acts .hoveract,tr:focus-within .acts .hoveract{opacity:1}
 @media (hover:none){.acts .hoveract{opacity:1}}

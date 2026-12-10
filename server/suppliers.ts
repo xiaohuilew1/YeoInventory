@@ -1,8 +1,10 @@
 // Suppliers and purchase orders. A purchase order moves Draft → Awaiting Approval → Approved → Received;
 // the business owner may reject one (Rejected, with a reason; it can be edited and sent again) and anyone running
 // purchasing may cancel one with a reason any time before it is received (Cancelled).
-// Drafts are made by the system when ingredients run low (server/drafts.ts) or by hand.
+// Drafts are made by the system when ingredients run low (server/drafts.ts) or by an administrator, who alone edits
+// and submits them; the business owner reviews them.
 import { Router } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, recordId, Person, MAX_QTY } from './db';
 import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
@@ -19,6 +21,12 @@ import { only, MANAGERS } from './roles';
 // the business owner and administrators run purchasing; the general staff don't see this page
 const router = Router();
 router.use(only(...MANAGERS));
+
+// only an administrator creates a purchase order by hand, edits one and submits it (the business owner approves it)
+function adminOnly(req: Request, res: Response, next: NextFunction) {
+  if ((res.locals.user as Person).kind === 'AD') return next();
+  res.status(403).json({ error: 'Only an administrator can edit or submit purchase orders.' });
+}
 
 // ---------- the page ----------
 
@@ -162,7 +170,7 @@ async function saveLines(conn: PoolConnection, who: Person, poId: string, lines:
 }
 
 // create a purchase order by hand: a supplier, its ingredients with quantities and unit prices, the expected delivery
-router.post('/po', async (req, res) => {
+router.post('/po', adminOnly, async (req, res) => {
   const user: Person = res.locals.user;
   const [[sup]] = await db.query<any[]>("SELECT * FROM Supplier WHERE Supplier_ID = ? AND Business_Owner_ID = ? AND Status = 'Active'",
     [idOf(req.body.supplierId, ID.supplier), user.company_id]);
@@ -183,7 +191,7 @@ router.post('/po', async (req, res) => {
 });
 
 // edit a Draft or Rejected purchase order: its lines and expected delivery
-router.put('/po/:id', (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
+router.put('/po/:id', adminOnly, (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
   const user: Person = res.locals.user;
   const lines = readPoLines(req.body), expected = String(req.body.expected ?? '');
   const errors = await poFormErrors(user.company_id, po.Supplier_ID, lines, expected, po.PO_Date);
@@ -198,7 +206,7 @@ router.put('/po/:id', (req, res) => step(req, res, ['Draft', 'Rejected'], async 
 
 // submit a draft, or send a rejected one again after editing it, for the business owner's approval
 // (→ Awaiting Approval; sending again clears the rejection reason and decision date)
-router.post('/po/:id/submit', (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
+router.post('/po/:id/submit', adminOnly, (req, res) => step(req, res, ['Draft', 'Rejected'], async (conn, po) => {
   const user: Person = res.locals.user;
   const [[n]] = await conn.query<any[]>('SELECT COUNT(*) AS n FROM Purchase_Order_Line WHERE PO_ID = ?', [po.PO_ID]);
   if (!Number(n.n)) return 'Add at least one ingredient before submitting';
@@ -225,7 +233,8 @@ router.post('/po/:id/:decision', (req, res, next) => {
       ? await updatePo(conn, user, po, { Status: 'Approved', Decision_Date: now(), Expected_Delivery_Date: expected })
       : await updatePo(conn, user, po, { Status: 'Rejected', Decision_Date: now(), Reason: reason });
     if (!error) await notify(conn, decision === 'approve'
-      ? { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was approved`, body: `${po.supplier} · expected ${expected}`, link: '/suppliers' }
+      // the administrator sends the approved PO to the supplier by hand (the system doesn't email it)
+      ? { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was approved`, body: `Download the PDF and email it to ${po.supplier}`, link: `/suppliers?po=${po.PO_No}` }
       : { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} was rejected`, body: `${po.supplier} · ${reason}`, link: '/suppliers' });
     return error || { ok: true, code: po.PO_No, supplier: po.supplier, message: `${po.PO_No} ${decision === 'approve' ? 'approved' : 'rejected'}` };
   });

@@ -1,7 +1,7 @@
 // Suppliers & restocking (business owner and administrators): the low ingredients and the draft purchase orders the
 // system makes for them, purchase orders (Draft → Awaiting Approval → Approved → Received, or Rejected / Cancelled
 // with a reason), the supplier directory and the audit trail. Markup, CSS and copy follow design/suppliers.html.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, CSSProperties } from 'react';
 import { User } from './api';
 import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
@@ -64,7 +64,9 @@ const chev = <svg className="chev" width="11" height="11" viewBox="0 0 16 16" ar
 
 export default function Suppliers({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const [tab, setTab] = useState<'low' | 'po' | 'dir'>(new URLSearchParams(location.search).get('tab') === 'po' ? 'po' : 'low'); // ?tab=po opens purchase orders
+  // ?tab=po opens purchase orders; ?po=PO000004 (a notification's link) also opens that purchase order
+  const linked = useRef(new URLSearchParams(location.search).get('po'));
+  const [tab, setTab] = useState<'low' | 'po' | 'dir'>(new URLSearchParams(location.search).get('tab') === 'po' || linked.current ? 'po' : 'low');
   const [switched, setSwitched] = useState(false);           // the tab panel fades in after a switch
   const [view, setView] = useState<'main' | 'audit'>('main');
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
@@ -81,6 +83,14 @@ export default function Suppliers({ me }: { me: User }) {
     if (r.ok) setData(r.data);
   }
   useEffect(() => { load(); }, []);
+
+  // open the purchase order a notification links to, once the page has its data
+  useEffect(() => {
+    const p = linked.current && data?.pos.find(x => x.code === linked.current);
+    if (!p) return;
+    linked.current = null;
+    openModal('pdf', p.id);
+  }, [data]);
 
   // entrance animation once the page has its data
   const ready = !!data;
@@ -123,7 +133,7 @@ export default function Suppliers({ me }: { me: User }) {
     await load();
     setBusy('');
     if (!r.ok) return toast('Not submitted', r.data.error || 'Something went wrong. Try again.', 'err');
-    toast(r.data.message, data!.isOwner ? 'It is now Awaiting Approval · open it to approve.' : 'Waiting for the business owner to approve.');
+    toast(r.data.message, 'Waiting for the business owner to approve.');
   }
 
   // archive or restore a supplier
@@ -162,7 +172,8 @@ export default function Suppliers({ me }: { me: User }) {
         </div>
         <div className="cta">
           <button className="btn btn-ghost" onClick={() => openModal('sup')}>+ Add supplier</button>
-          <button className="btn btn-dark" onClick={() => openModal('po')}>+ New purchase order</button>
+          {/* only an administrator makes a purchase order by hand */}
+          {!data.isOwner && <button className="btn btn-dark" onClick={() => openModal('po')}>+ New purchase order</button>}
         </div>
       </div>
 
@@ -248,7 +259,7 @@ export default function Suppliers({ me }: { me: User }) {
                 <table aria-label="Purchase orders">
                   <thead><tr><th>PO number</th><th>Supplier · items</th><th>Date</th><th>Total</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
                   <tbody>
-                    {!data.pos.length && <tr><td colSpan={6}><Empty t="No purchase orders yet" s="Drafts appear here when an ingredient runs low · or start one with New purchase order." /></td></tr>}
+                    {!data.pos.length && <tr><td colSpan={6}><Empty t="No purchase orders yet" s={data.isOwner ? 'Drafts appear here when an ingredient runs low.' : 'Drafts appear here when an ingredient runs low · or start one with New purchase order.'} /></td></tr>}
                     {!!data.pos.length && !pos.length && <tr><td colSpan={6}><Empty t="No purchase orders found" s="Try another status or supplier." /></td></tr>}
                     {pos.flatMap(p => {
                       const key = 'p' + p.id, isOpen = !!openRows[key];
@@ -261,18 +272,23 @@ export default function Suppliers({ me }: { me: User }) {
                             {p.expected && !['Received', 'Cancelled'].includes(p.status) && <div className="supcode" style={isLate ? { color: 'var(--red)', fontWeight: 600 } : undefined}>expected {fmtDate(p.expected)}{isLate ? ' · late' : ''}</div>}</td>
                           <td className="num" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{rm(p.total)}</td>
                           <td><StatusBadge s={p.status} /></td>
-                          <td><div className="acts" onClick={e => e.stopPropagation()}>
-                            <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>{p.status === 'Awaiting Approval' && data.isOwner ? 'Review' : 'PDF'}</button>
-                            {(p.status === 'Draft' || p.status === 'Rejected') && <>
-                              <button className="ibtn" aria-label={'Edit ' + p.code} title="Edit" onClick={() => openModal('po', p.id)}><Icon d={P.pencil} size={13} /></button>
-                              <button className="btn btn-ghost" disabled={busy === 'submit' + p.id || !p.lines.length} onClick={() => submit(p)}>
+                          {/* always PDF, then the next step (Submit / Send again / Review / Receive), Edit, and Cancel last, each
+                              in its own slot so the buttons line up from row to row; a button the role can't use is left out */}
+                          <td><div className="acts poacts" onClick={e => e.stopPropagation()}>
+                            <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>PDF</button>
+                            {(p.status === 'Draft' || p.status === 'Rejected') && !data.isOwner
+                              ? <button className="btn btn-ghost" disabled={busy === 'submit' + p.id || !p.lines.length} onClick={() => submit(p)}>
                                 {busy === 'submit' + p.id ? <span className="spinner" aria-hidden="true" /> : p.status === 'Rejected' ? 'Send again' : 'Submit'}
                               </button>
-                            </>}
-                            {p.status === 'Approved' && <button className="btn btn-dark" style={{ padding: '9px 14px', fontSize: 13 }} onClick={() => openModal('recv', p.id)}>Receive</button>}
-                            {p.status !== 'Received' && p.status !== 'Cancelled' && (
-                              <button className="ibtn del" aria-label={'Cancel ' + p.code} title="Cancel" onClick={() => openModal('cancel', p.id)}><Icon d={P.x} size={13} w={1.6} /></button>
-                            )}
+                              : p.status === 'Awaiting Approval' && data.isOwner ? <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>Review</button>
+                              : p.status === 'Approved' ? <button className="btn btn-dark" style={{ padding: '9px 14px', fontSize: 13 }} onClick={() => openModal('recv', p.id)}>Receive</button>
+                              : <span />}
+                            {(p.status === 'Draft' || p.status === 'Rejected') && !data.isOwner
+                              ? <button className="ibtn" aria-label={'Edit ' + p.code} title="Edit" onClick={() => openModal('po', p.id)}><Icon d={P.pencil} size={13} /></button>
+                              : <span />}
+                            {p.status !== 'Received' && p.status !== 'Cancelled'
+                              ? <button className="ibtn del" aria-label={'Cancel ' + p.code} title="Cancel" onClick={() => openModal('cancel', p.id)}><Icon d={P.x} size={13} w={1.6} /></button>
+                              : <span />}
                           </div></td>
                         </tr>,
                         <tr key={key + 'x'} className={'exprow' + (isOpen ? ' open' : '')}>
@@ -577,6 +593,14 @@ function PdfModal({ po, data, close, toast, done }:
   const received = po.status === 'Received';
   const c = data.company;
 
+  // print the purchase order, with its number as the page title so Save as PDF names the file after it
+  function download() {
+    const title = document.title;
+    document.title = po.code;
+    addEventListener('afterprint', () => { document.title = title; }, { once: true });
+    print();
+  }
+
   // approve: the PO is confirmed with the supplier
   async function approve() {
     setBusy(true);
@@ -621,7 +645,7 @@ function PdfModal({ po, data, close, toast, done }:
             <div className="pot"><div className="t">Purchase order</div><div className="n">{po.code}</div><div className="d">{fmtDate(po.createdAt)}</div></div>
           </div>
           <div className="meta">
-            <div className="b"><div className="bl">Supplier</div><div className="bv">{po.supplier}<br />Attn: {po.contact ? `${po.contact} · ${showPhone(po.phone)}` : showPhone(po.phone)}</div></div>
+            <div className="b"><div className="bl">Supplier</div><div className="bv">{po.supplier}<br />Attn: {po.contact ? `${po.contact} · ${showPhone(po.phone)}` : showPhone(po.phone)}<br />{po.supplierEmail}</div></div>
             <div className="b"><div className="bl">Terms</div><div className="bv">Lead time {leadLabel(po.leadTime)} · payment {po.terms}<br />{po.expected ? `Expected ${fmtDate(po.expected)}` : ''}</div></div>
           </div>
           <table className="ptab">
@@ -654,8 +678,11 @@ function PdfModal({ po, data, close, toast, done }:
         )}
         {deciding && <p className="micro">Approving confirms the order with the supplier. The decision is recorded against your account.</p>}
         {po.status === 'Awaiting Approval' && !data.isOwner && <p className="micro">Waiting for the business owner to approve.</p>}
+        {po.status === 'Approved' && !data.isOwner && <p className="micro">Download the PDF and email it to {po.supplier} · the system doesn’t send it.</p>}
         <div className="mfoot">
-          <button type="button" className="btn btn-ghost" style={{ flex: '0 0 auto' }} onClick={() => window.print()}>Download PDF</button>
+          {/* the browser's print window saves the purchase order as a PDF, named after it (PO000004.pdf); once approved it is
+              the administrator's next step, so it is the dark button */}
+          <button type="button" className={'btn ' + (po.status === 'Approved' && !data.isOwner ? 'btn-dark' : 'btn-ghost')} style={{ flex: '0 0 auto' }} onClick={download}>Download PDF</button>
           {deciding ? <>
             <button type="button" className="btn btn-redline" disabled={busy} onClick={reject}>{rejecting ? 'Confirm rejection' : 'Reject'}</button>
             <button type="button" className="btn btn-green" disabled={busy} onClick={approve}>{busy && !rejecting ? <><span className="spinner" aria-hidden="true" />Approving…</> : 'Approve'}</button>
