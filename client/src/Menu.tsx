@@ -37,17 +37,6 @@ const Pill = ({ d, ings }: { d: Dish; ings: Ings }) => {
   return <span className={'avbadge ' + a.cls}><i></i>{a.label}</span>;
 };
 
-// the photo placeholder on each card
-const Photo = () => (
-  <div className="ph" aria-hidden="true">
-    <svg width="19" height="19" viewBox="0 0 16 16">
-      <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2.4" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }}></rect>
-      <circle cx="5.9" cy="6.2" r="1.15" style={{ fill: 'currentColor' }}></circle>
-      <path d="M2.4 11.6l3-3 2.3 2.3 2.2-2.2 3.7 3.7" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' }}></path>
-    </svg>
-  </div>
-);
-
 export default function Menu({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
   const [filter, setFilter] = useState({ q: '', cats: [] as string[], avs: [] as string[], pmin: '', pmax: '' });
@@ -164,7 +153,6 @@ export default function Menu({ me }: { me: User }) {
       <div key={d.id} className="mcard glassP anim" style={{ '--d': (0.28 + ++idx * 0.06).toFixed(2) + 's' } as CSSProperties}
         role="button" tabIndex={0} aria-label={`${d.name} details`} onClick={() => openModal('view', d)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openModal('view', d); } }}>
-        <Photo />
         <div className="nm">{d.name}</div>
         <div className="cat">{d.category}</div>
         <div className="price num">{rm(d.price)}</div>

@@ -169,7 +169,6 @@ html[data-theme="dark"] .fpop{background:#24252c}
 .mcard.anim,.cathead.anim{animation:cardIn .55s cubic-bezier(.32,.72,0,1) backwards;animation-delay:var(--d,0s)}
 .mcard{position:relative;padding:18px;cursor:pointer;min-width:0;transition:transform .3s cubic-bezier(.32,.72,0,1),box-shadow .3s cubic-bezier(.32,.72,0,1),opacity .4s ease,filter .4s ease}
 .mcard:hover{transform:translateY(-3px);box-shadow:inset 0 1px 0 var(--hl),var(--shadow2)}
-.mcard .ph{width:44px;height:44px;border-radius:12px;background:linear-gradient(145deg,var(--chip),var(--field));border:1px solid var(--stroke);display:flex;align-items:center;justify-content:center;color:var(--ink3);margin-bottom:12px}
 .mcard .nm{font-size:15px;font-weight:600;letter-spacing:-.01em}
 .mcard .cat{font-size:11px;color:var(--ink3);margin-top:2px}
 .mcard .price{font-size:15px;font-weight:700;margin-top:11px}
