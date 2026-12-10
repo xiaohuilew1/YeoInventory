@@ -1,8 +1,9 @@
 // Who may do what. Every role signs in to the same pages, but each sees and does only its own part:
-//   · business owner (BO): everything, and alone approves purchase orders, writes report remarks, makes date range
-//     reports, manages staff accounts and the company
+//   · business owner (BO): sees everything, and alone approves purchase orders, writes report remarks, makes date
+//     range reports, manages staff accounts and the company (an administrator makes, edits and submits purchase orders)
 //   · administrator (AD): runs the stock, menu, orders, suppliers and purchase orders, and reads the reports
-//   · general staff (GS): records deliveries, wastage and stock counts, views the menu, views and completes orders
+//   · general staff (GS): records deliveries by hand, wastage and stock counts, views the menu, views and completes
+//     orders, and looks suppliers up in the directory; nothing about purchase orders or reports
 // The pages hide what a role can't do; these checks make the API refuse it as well.
 import type { Request, Response, NextFunction } from 'express';
 import type { Person } from './db';

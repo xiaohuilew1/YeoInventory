@@ -21,6 +21,9 @@ const CATEGORIES: ListOptions = {
 };
 const LOCATIONS: ListOptions = { ...CATEGORIES, type: 'Location', column: 'Storage_Location', noun: 'location', path: '/locations' };
 
+// general staff don't see purchase orders: a purchase order number in a batch or a movement note reads "Delivery"
+const hidePo = (text: string | null) => text && text.replace(/\bPO\d+\b/g, 'Delivery');
+
 // load one ingredient of this company (null when it doesn't exist)
 async function findIngredient(companyId: string, id: unknown) {
   const [[row]] = await db.query<any[]>('SELECT * FROM Ingredient WHERE Ingredient_ID = ? AND Business_Owner_ID = ?', [idOf(id, ID.ingredient), companyId]);
@@ -116,7 +119,7 @@ router.get('/', async (req, res) => {
     g.unitLocked = !!g.unitLocked;
     g.canDelete = !!g.canDelete;
     g.activeItems = Number(g.activeItems);
-    g.batches = batches.filter(b => b.ingredientId === g.id).map(b => ({ ...b, no: Number(b.no) }));
+    g.batches = batches.filter(b => b.ingredientId === g.id).map(b => ({ ...b, no: Number(b.no), poNo: managing ? b.poNo : hidePo(b.poNo) }));
     g.expiry = g.batches.find((b: any) => b.expires)?.expires ?? null;
     if (managing) g.approvedPos = waiting.filter(w => w.ingredientId === g.id).map(({ ingredientId, ...w }) => w);
   }
@@ -320,7 +323,7 @@ router.get('/:id/history', async (req, res) => {
             m.Movement_Date AS at, ${batchNoSql('b')} AS batchNo, o.Order_No AS orderNo, COALESCE(${whoSql('m')}, 'System') AS who
      FROM Stock_Movement m JOIN Batch b ON b.Batch_ID = m.Batch_ID LEFT JOIN Orders o ON o.Order_ID = m.Order_ID
      WHERE b.Ingredient_ID = ? ORDER BY m.Movement_ID DESC LIMIT 500`, [g.Ingredient_ID]);
-  res.json({ history: rows });
+  res.json({ history: MANAGERS.includes(user.kind) ? rows : rows.map(r => ({ ...r, note: hidePo(r.note) })) });
 });
 
 // ---------- the company's lists and the audit trail ----------

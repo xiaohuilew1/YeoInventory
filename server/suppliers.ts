@@ -18,8 +18,23 @@ import { notify } from './notify';
 import { OPEN, addDays, createPo, retotal, draftForLow } from './drafts';
 import { only, MANAGERS } from './roles';
 
-// the business owner and administrators run purchasing; the general staff don't see this page
+// the business owner and administrators run purchasing; general staff only look suppliers up in the directory
 const router = Router();
+
+// the supplier directory as general staff see it (everyone may read it): the active suppliers, how to reach them and
+// the names of the ingredients each one supplies. No purchase orders, prices, low stock or audit trail.
+router.get('/directory', async (req, res) => {
+  const companyId = (res.locals.user as Person).company_id;
+  const [suppliers] = await db.query<any[]>(
+    `SELECT Supplier_ID AS id, Supplier_Name AS name, Contact_Person AS contact, Phone_No AS phone, Email AS email,
+            Lead_Time_Days AS leadTime, Payment_Terms AS terms
+     FROM Supplier WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Supplier_Name`, [companyId]);
+  const [ingredients] = await db.query<any[]>(
+    "SELECT Ingredient_Name AS name, Supplier_ID AS supplierId FROM Ingredient WHERE Business_Owner_ID = ? AND Status = 'Active' ORDER BY Ingredient_Name", [companyId]);
+  res.json({ suppliers: suppliers.map(({ id, ...s }) => ({ ...s, ingredients: ingredients.filter(i => i.supplierId === id).map(i => i.name) })) });
+});
+
+// everything else is for the business owner and administrators
 router.use(only(...MANAGERS));
 
 // only an administrator creates a purchase order by hand, edits one and submits it (the business owner approves it)

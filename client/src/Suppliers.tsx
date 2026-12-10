@@ -1,6 +1,7 @@
 // Suppliers & restocking (business owner and administrators): the low ingredients and the draft purchase orders the
 // system makes for them, purchase orders (Draft → Awaiting Approval → Approved → Received, or Rejected / Cancelled
 // with a reason), the supplier directory and the audit trail. Markup, CSS and copy follow design/suppliers.html.
+// General staff see only the supplier directory, to look a supplier up (StaffDirectory).
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, CSSProperties } from 'react';
 import { User } from './api';
@@ -65,7 +66,12 @@ const who = (name: string | null) => (!name ? 'System' : name === 'System' ? 'Sy
 
 const chev = <svg className="chev" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d={P.chev} style={stroke(1.6)} /></svg>;
 
+// general staff only look suppliers up; the business owner and administrators get the whole page
 export default function Suppliers({ me }: { me: User }) {
+  return me.kind === 'GS' ? <StaffDirectory me={me} /> : <Purchasing me={me} />;
+}
+
+function Purchasing({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
   // ?tab=po opens purchase orders; ?po=PO000004 (a notification's link) also opens that purchase order
   const linked = useRef(new URLSearchParams(location.search).get('po'));
@@ -700,6 +706,74 @@ function PdfModal({ po, data, close, toast, done }:
         </div>
       </div>
     </div>
+  );
+}
+
+// ---------- general staff: the supplier directory, view only ----------
+
+// an active supplier as general staff see it: how to reach it and the ingredients it supplies (no prices)
+type DirectoryRow = { name: string; contact: string; phone: string; email: string; leadTime: number; terms: string; ingredients: string[] };
+
+function StaffDirectory({ me }: { me: User }) {
+  const [list, setList] = useState<DirectoryRow[] | null>(null);
+  const [q, setQ] = useState('');
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  useEffect(() => { send('GET', '/directory').then(r => setList(r.ok ? r.data.suppliers : [])); }, []);
+  if (!list) return null;
+  const dq = q.trim().toLowerCase();
+  const shown = list.filter(s => !dq || s.name.toLowerCase().includes(dq));
+  return (
+    <>
+      <div className="phead">
+        <div>
+          <div className="crumb">{me.companyName} · <b>Suppliers</b></div>
+          <h1>Suppliers</h1>
+          <p className="sub">Look up who supplies what and how to reach them.</p>
+        </div>
+      </div>
+      <div className="panes">
+        <div className="panel tcard glassP">
+          <h2>Supplier directory</h2>
+          <div className="fbar" style={{ marginTop: 12 }}>
+            <div className="search-tbl">
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
+              <input type="text" placeholder="Search by name…" aria-label="Search suppliers by name" value={q} onChange={e => setQ(e.target.value)} />
+            </div>
+          </div>
+          <div className="tblwrap">
+            <table aria-label="Supplier directory">
+              <thead><tr><th>Supplier</th><th>Contact</th><th>Ingredients supplied</th><th>Lead time</th><th>Payment terms</th></tr></thead>
+              <tbody>
+                {!list.length && <tr><td colSpan={5}><Empty t="No suppliers yet" s="The business owner or an administrator adds suppliers." /></td></tr>}
+                {!!list.length && !shown.length && <tr><td colSpan={5}><Empty t="No suppliers found" s="Try a different name." /></td></tr>}
+                {shown.map(s => {
+                  const all = !!openRows[s.name], ings = all ? s.ingredients : s.ingredients.slice(0, 3);
+                  return (
+                    <tr key={s.name}>
+                      <td><div className="supname">{s.name}</div></td>
+                      <td style={{ fontSize: 13 }}>
+                        <div style={{ fontWeight: 600 }}>{s.contact}</div>
+                        <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{showPhone(s.phone)}</div>
+                        <div className="num" style={{ fontSize: 11, color: 'var(--ink3)', marginTop: 2 }}>{s.email}</div>
+                      </td>
+                      <td><div className="ingchips">
+                        {ings.map(name => <span key={name}>{name}</span>)}
+                        {!s.ingredients.length && <span style={{ borderStyle: 'dashed', color: 'var(--ink3)' }}>None yet</span>}
+                        {s.ingredients.length > 3 && (
+                          <button type="button" className="morechip" onClick={() => setOpenRows(o => ({ ...o, [s.name]: !all }))}>{all ? 'Show less' : `+${s.ingredients.length - 3} more`}</button>
+                        )}
+                      </div></td>
+                      <td className="num" style={{ whiteSpace: 'nowrap' }}>{leadLabel(s.leadTime)}</td>
+                      <td><span className="netbadge">{s.terms}</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </>
   );
 }
 

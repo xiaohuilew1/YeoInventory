@@ -23,10 +23,11 @@ export type User = { id: string; kind: Kind; name: string; role: string; email: 
 // which of the three roles someone is: business owner, administrator or general staff
 export type Kind = 'BO' | 'AD' | 'GS';
 
-// the pages each role can open (the API checks the same thing on every request)
+// the pages each role can open (the API checks the same thing on every request). General staff open Suppliers only to
+// look a supplier up in the directory.
 export const PAGE_ROLES: Record<string, Kind[]> = {
   '/dashboard': ['BO', 'AD', 'GS'], '/ingredients': ['BO', 'AD', 'GS'], '/menu': ['BO', 'AD', 'GS'], '/orders': ['BO', 'AD', 'GS'],
-  '/suppliers': ['BO', 'AD'], '/reports': ['BO', 'AD'], '/staff': ['BO'], '/profile': ['BO', 'AD', 'GS'],
+  '/suppliers': ['BO', 'AD', 'GS'], '/reports': ['BO', 'AD'], '/staff': ['BO'], '/profile': ['BO', 'AD', 'GS'],
 };
 export const canOpen = (kind: Kind, path: string) => (PAGE_ROLES[path] ?? []).includes(kind);
 
