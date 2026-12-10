@@ -350,7 +350,7 @@ export default function Suppliers({ me }: { me: User }) {
                           <td><div className="acts">
                             {!s.archived && <button className="ibtn" aria-label={'Edit ' + s.name} title="Edit" onClick={() => openModal('sup', s.id)}><Icon d={P.pencil} size={13} /></button>}
                             <button className="ibtn" aria-label={(s.archived ? 'Restore ' : 'Archive ') + s.name} title={s.archived ? 'Restore' : 'Archive'} onClick={() => (s.archived ? setArchived(s) : openModal('archsup', s.id))}>
-                              <Icon d={s.archived ? P.back : P.archive} size={13} />
+                              <Icon d={s.archived ? P.restore : P.archive} size={13} />
                             </button>
                             {!s.allPos && !s.ingredients.length && <button className="ibtn del" aria-label={'Delete ' + s.name} title="Delete" onClick={() => openModal('delsup', s.id)}><Icon d={P.trash} size={13} /></button>}
                           </div></td>

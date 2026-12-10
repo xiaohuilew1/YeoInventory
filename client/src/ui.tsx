@@ -213,6 +213,7 @@ export const P = {
   trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.8 9h5.4l.8-9M6.7 7v4M9.3 7v4',
   x: 'M4 4l8 8M12 4l-8 8',
   back: 'M9.5 3.5 5 8l4.5 4.5',
+  restore: 'M3.76 9.5a4.5 4.5 0 1 0 1.06-4.68L2.5 7M2.5 4v3h3',   // a circular arrow
   tick: 'M2.5 8.5L6 12l7.5-8',
   plus: 'M8 3v10M3 8h10',
   search: 'M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.4 10.4l3.1 3.1',
