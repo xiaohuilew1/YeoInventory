@@ -2,6 +2,7 @@
 // into the line the timeline shows, e.g. "Rice · minimum level 3 kg → 5 kg".
 import { Router } from 'express';
 import { db, whoSql, batchNoSql } from './db';
+import { only, MANAGERS } from './roles';
 import { leadLabel, COUNT_CORRECTION, type TableName, type AuditAction } from '../shared/codes';
 import { fmtQty } from '../shared/ingredients';
 
@@ -172,9 +173,10 @@ export async function auditRows(companyId: string, tables: TableName[], limit: n
   return list.map(r => ({ id: r.id, action: r.action, table: r.table, record: r.record, who: system(r) ? 'System' : r.who ?? 'Someone', at: r.at, detail: describe(r, names) }));
 }
 
-// GET /audit for a module: its tables' rows, newest first
+// GET /audit for a module: its tables' rows, newest first. The audit trail is for the business owner and
+// administrators only, in every module (the pages show it only to them).
 export function auditRoute(router: Router, tables: TableName[], keep?: (r: any) => boolean) {
-  router.get('/audit', async (req, res) => {
+  router.get('/audit', only(...MANAGERS), async (req, res) => {
     res.json({ audit: await auditRows(res.locals.user.company_id, tables, 100, keep) });
   });
 }
