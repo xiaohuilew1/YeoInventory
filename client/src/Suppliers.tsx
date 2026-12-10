@@ -12,6 +12,8 @@ import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poRe
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
+import { isRealDate } from '../../shared/schemas';
+import { DatePicker, tomorrow } from './DatePicker';
 
 // ids follow the data dictionary: S0001 (supplier), I0001 (ingredient), PO000001 (purchase order, numbered PO######)
 type PoLine = { ingredientId: string; name: string; unit: string; qty: number; received: number; price: number; working: string };
@@ -470,7 +472,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     lineErrors.forEach((x, k) => { if (x) e['line' + k] = x; });
     if (all) e.poLines = all;
     const poDate = p ? p.createdAt.slice(0, 10) : todayIso();
-    if (!expected) e.poExpected = 'Choose the expected delivery date';
+    if (!isRealDate(expected)) e.poExpected = 'Choose the expected delivery date';
     else if (expected < poDate) e.poExpected = 'Delivery can’t be before the PO date';
     return e;
   }
@@ -511,8 +513,8 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
             </>}
           </Field>
           <Field id="poExpected" label="Expected delivery" error={errors.poExpected}>
-            <input className="fld" id="poExpected" type="date" min={p ? p.createdAt.slice(0, 10) : todayIso()} value={expected}
-              onChange={e => { setExpected(e.target.value); setErrors(({ poExpected: _, ...rest }) => rest); }} />
+            <DatePicker id="poExpected" className="fld" min={p ? p.createdAt.slice(0, 10) : todayIso()} value={expected}
+              onChange={v => { setExpected(v); setErrors(({ poExpected: _, ...rest }) => rest); }} />
           </Field>
         </div>
 
@@ -718,8 +720,8 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
                 onChange={e => set(l.ingredientId, { qty: e.target.value })} />
             </Field>
             <Field id={'exp' + l.ingredientId} label="Expiry date (optional)" error={errors['exp' + l.ingredientId]}>
-              <input className="fld" id={'exp' + l.ingredientId} type="date" min={todayIso()} value={got[l.ingredientId].expiry}
-                onChange={e => set(l.ingredientId, { expiry: e.target.value })} />
+              <DatePicker id={'exp' + l.ingredientId} className="fld" min={tomorrow()} clearable value={got[l.ingredientId].expiry}
+                onChange={v => set(l.ingredientId, { expiry: v })} />
             </Field>
           </div>
         ))}

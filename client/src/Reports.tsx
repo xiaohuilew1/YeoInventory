@@ -10,6 +10,8 @@ import { fmtQty } from '../../shared/ingredients';
 import { REPORT_TYPE, PERIOD_TYPE, type ReportType, type PeriodType } from '../../shared/codes';
 import { MONTH_NAMES, todayIso, addDays, daysIn, fmtD, rangeLabel, weekOf, weekLabel, rangeError } from '../../shared/reports';
 import { repBiz, repInv, repExc, Ctx } from './reportPaper';
+import { isRealDate } from '../../shared/schemas';
+import { DatePicker } from './DatePicker';
 
 type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; closing: number };
 type Analytics = {
@@ -390,8 +392,8 @@ function ReportList({ list, isOwner, open, created }: { list: Row[]; isOwner: bo
           ))}
         </div>
         <div className="genrows">
-          <div className="gr"><label className="flbl" htmlFor="genFrom">Start date</label><input type="date" className="fdate" id="genFrom" value={from} max={today} onChange={e => { setFrom(e.target.value); setErrors({}); }} /></div>
-          <div className="gr"><label className="flbl" htmlFor="genTo">End date</label><input type="date" className="fdate" id="genTo" value={to} max={today} onChange={e => { setTo(e.target.value); setErrors({}); }} /></div>
+          <div className="gr"><label className="flbl" htmlFor="genFrom">Start date</label><DatePicker id="genFrom" className="fdate" value={from} max={isRealDate(to) && to < today ? to : today} onChange={v => { setFrom(v); setErrors({}); }} /></div>
+          <div className="gr"><label className="flbl" htmlFor="genTo">End date</label><DatePicker id="genTo" className="fdate" value={to} min={isRealDate(from) ? from : undefined} max={today} onChange={v => { setTo(v); setErrors({}); }} /></div>
           <div className="gr gobtn">
             <button className="btn btn-dark" style={{ width: '100%', padding: '12px 24px' }} disabled={busy} onClick={generate}>
               {busy ? <><span className="spinner" aria-hidden="true" />Generating…</> : 'Generate report →'}
@@ -411,8 +413,8 @@ function ReportList({ list, isOwner, open, created }: { list: Row[]; isOwner: bo
           <select className="fldx" id="fPeriod" value={filter.period} onChange={e => setFilter({ ...filter, period: e.target.value })}>
             <option value="all">All periods</option>{PERIOD_TYPE.map(t => <option key={t}>{t}</option>)}
           </select></div>
-        <div className="gr"><label className="flbl" htmlFor="fFrom">Generated from</label><input type="date" className="fdate" id="fFrom" value={filter.from} max={today} onChange={e => setFilter({ ...filter, from: e.target.value })} /></div>
-        <div className="gr"><label className="flbl" htmlFor="fTo">Generated to</label><input type="date" className="fdate" id="fTo" value={filter.to} max={today} onChange={e => setFilter({ ...filter, to: e.target.value })} /></div>
+        <div className="gr"><label className="flbl" htmlFor="fFrom">Generated from</label><DatePicker id="fFrom" className="fdate" ownError clearable block value={filter.from} max={filter.to && filter.to < today ? filter.to : today} onChange={v => setFilter({ ...filter, from: v })} /></div>
+        <div className="gr"><label className="flbl" htmlFor="fTo">Generated to</label><DatePicker id="fTo" className="fdate" ownError clearable block value={filter.to} min={filter.from || undefined} max={today} onChange={v => setFilter({ ...filter, to: v })} /></div>
       </div>
       <div className="tblwrap" style={{ marginTop: 12 }}>
         <table aria-label="Saved reports">

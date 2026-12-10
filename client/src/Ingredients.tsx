@@ -12,8 +12,9 @@ import {
 import { Form, hasErrors } from '../../shared/validate';
 import { sameName } from '../../shared/schemas';
 import { Combo } from './Combo';
+import { DatePicker, tomorrow } from './DatePicker';
 import {
-  unitGroups, removeReasons, fmtQty, round3, todayIso, daysUntil, expiryStatus,
+  unitGroups, removeReasons, fmtQty, round3, daysUntil, expiryStatus,
   checkIngredient, checkReceive, checkRemove, checkCount, cleanIngredient,
 } from '../../shared/ingredients';
 
@@ -613,7 +614,7 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
                 <input className="fld" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...bind('aQty')} />
               </Field>
               <Field id="aExp" label="Batch expiry date (optional)" error={err('aExp')}>
-                <input className="fld" type="date" min={todayIso()} {...bind('aExp')} />
+                <DatePicker id="aExp" className="fld" value={f.aExp} min={tomorrow()} clearable onChange={v => set('aExp', v)} onBlur={() => touch('aExp')} />
               </Field>
             </div>
           )}
@@ -778,7 +779,7 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
 
         {mode === 'in' && (
           <Field id="adjExp" label="Expiry date of this batch (optional)" error={errors.adjExp}>
-            <input className="fld" id="adjExp" type="date" min={todayIso()} value={f.adjExp} onChange={e => set('adjExp', e.target.value)} />
+            <DatePicker id="adjExp" className="fld" value={f.adjExp} min={tomorrow()} clearable onChange={v => set('adjExp', v)} />
           </Field>
         )}
         {mode === 'out' && (

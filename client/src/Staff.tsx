@@ -12,6 +12,7 @@ import { countries, countryOf, searchCountries, nationalities, type Country } fr
 import { label, ACCOUNT_STATUS, SIGN_IN_METHOD, GENDER, type AccountStatus, type SignInMethod } from '../../shared/codes';
 import { splitPhone } from './PhoneInput';
 import { googleCode } from './google';
+import { DatePicker } from './DatePicker';
 
 // one row of the register (the business owner is kind "own")
 type Person = {
@@ -466,7 +467,7 @@ function StaffModal({ editing, team, code, close, toast, saved }: {
         </div>
         <div className="frow">
           <div className={cls('fDob')}><label htmlFor="sDob">Date of birth</label>
-            <input className="fld" id="sDob" type="date" min="1900-01-01" max={dobMax()} value={f.sDob} onChange={e => { set('sDob', e.target.value, 'fDob'); show('fDob'); if (f.sIc) show('fIc'); }} />
+            <DatePicker id="sDob" className="fld" years min="1900-01-01" max={dobMax()} value={f.sDob} onChange={v => { set('sDob', v, 'fDob'); show('fDob'); if (f.sIc) show('fIc'); }} />
             <p className="ferr">{err('fDob')}</p></div>
           <div className={cls('fGender')}><label htmlFor="sGender">Gender</label>
             <select className="fld" id="sGender" value={f.sGender} onChange={e => { set('sGender', e.target.value, 'fGender'); show('fGender'); }}>

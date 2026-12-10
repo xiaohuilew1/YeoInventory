@@ -9,6 +9,7 @@ import { call, rm, when, firstName, useModal, useCardToast, CardToast, AuditTime
 import { fmtQty } from '../../shared/ingredients';
 import { reasonError, canComplete, canEdit, canVoid, canArchive, MAX_UNITS } from '../../shared/orders';
 import { ORDER_STATUS, type OrderStatus } from '../../shared/codes';
+import { DatePicker } from './DatePicker';
 
 // ids follow the data dictionary: O0000001 (order), ORD000001 (its number), M0001 (menu item)
 type Line = { dishId: string; name: string; price: number; qty: number };
@@ -153,8 +154,8 @@ export default function Orders({ me }: { me: User }) {
           <div className="v num">{daily ? rm(daily.sales) : '…'}</div>
           <div className="s" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span>{daily ? `${plural(daily.orders, 'order')} on` : 'on'}</span>
-            <input type="date" aria-label="Date of the daily sales record" value={day} max={today} onChange={e => setDay(e.target.value)}
-              style={{ border: '1px solid var(--stroke)', borderRadius: 8, background: 'var(--field)', fontSize: 11, padding: '2px 6px', color: 'var(--ink)' }} />
+            <DatePicker label="Date of the daily sales record" ownError value={day} max={today} onChange={setDay}
+              style={{ border: '1px solid var(--stroke)', borderRadius: 8, background: 'var(--field)', fontSize: 11, padding: '2px 6px', color: 'var(--ink)', width: 86 }} />
           </div>
         </div>
         <div className="tile glassP" style={{ '--d': '.2s' } as CSSProperties}><div className="l">To complete</div><div className="v num"><Count to={processing} ms={1200} /></div><div className="s">orders still Processing</div></div>
@@ -169,9 +170,9 @@ export default function Orders({ me }: { me: User }) {
             <input type="text" placeholder="Search by order number…" aria-label="Search by order number" value={filter.q} onChange={e => setFilter({ ...filter, q: e.target.value })} />
           </div>
           <label className="micro" style={{ margin: 0, display: 'flex', gap: 6, alignItems: 'center' }}>From
-            <input type="date" className="selp" style={{ backgroundImage: 'none', paddingRight: 13 }} value={filter.from} max={today} onChange={e => setFilter({ ...filter, from: e.target.value })} /></label>
+            <DatePicker className="selp" ownError clearable style={{ backgroundImage: 'none', paddingRight: 13, width: 122, cursor: 'text' }} value={filter.from} max={today} onChange={v => setFilter({ ...filter, from: v })} /></label>
           <label className="micro" style={{ margin: 0, display: 'flex', gap: 6, alignItems: 'center' }}>To
-            <input type="date" className="selp" style={{ backgroundImage: 'none', paddingRight: 13 }} value={filter.to} max={today} onChange={e => setFilter({ ...filter, to: e.target.value })} /></label>
+            <DatePicker className="selp" ownError clearable style={{ backgroundImage: 'none', paddingRight: 13, width: 122, cursor: 'text' }} value={filter.to} max={today} onChange={v => setFilter({ ...filter, to: v })} /></label>
           <select className="selp" aria-label="Filter by status" value={filter.status} onChange={e => setFilter({ ...filter, status: e.target.value })}>
             <option value="active">All but archived</option>
             <option value="all">All statuses</option>

@@ -1,4 +1,5 @@
 // Report periods and dates, used by both the browser and the API. Range messages are copied from design/reports.html.
+import { isRealDate } from './schemas';
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -69,7 +70,7 @@ export function weekLabel(year: number, week: number) {
 
 // "Date range": both dates, in order, at most one year, and (when today is given) not after today
 export function rangeError(from: string, to: string, today?: string) {
-  if (!from || !to) return 'Choose both a From and a To date';
+  if (!isRealDate(from) || !isRealDate(to)) return 'Choose both a From and a To date';
   if (from > to) return 'The From date must be on or before the To date';
   if (today && to > today) return 'The To date can’t be after today';
   if (daysIn(from, to) > 366) return 'Keep the range within one year · pick Yearly for longer views';
