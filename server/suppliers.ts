@@ -5,8 +5,8 @@
 import { Router } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, recordId, Person, MAX_QTY } from './db';
-import { readForm, hasErrors, phoneE164 } from '../shared/validate';
-import { checkSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
+import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
+import { checkSupplier, cleanSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
 import { expiryError } from '../shared/ingredients';
 import { Purchase_Order, Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
@@ -121,7 +121,7 @@ async function step(req: any, res: any, from: PoStatus[], change: (conn: PoolCon
 // read the lines of a PO form: { ingredientId, qty, price }
 function readPoLines(body: any): PoLineInput[] {
   const list = Array.isArray(body.lines) ? body.lines.slice(0, 51) : [];
-  return list.map((l: any) => ({ ingredientId: String(l?.ingredientId ?? ''), qty: String(l?.qty ?? ''), price: String(l?.price ?? '') }));
+  return list.map((l: any) => ({ ingredientId: String(l?.ingredientId ?? ''), qty: noSpaces(l?.qty), price: noSpaces(l?.price) }));
 }
 
 // check a PO form against the supplier's active ingredients: { errors } or nothing
@@ -216,7 +216,7 @@ router.post('/po/:id/:decision', (req, res, next) => {
   if (decision !== 'approve' && decision !== 'reject') return next();
   const user: Person = res.locals.user;
   if (user.kind !== 'BO') return res.status(403).json({ error: 'Only the business owner can approve or reject purchase orders.' });
-  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const reason = typeof req.body.reason === 'string' ? cleanText(req.body.reason) : '';
   if (decision === 'reject' && poReasonError('Rejected', reason)) return res.status(400).json({ errors: { apReason: poReasonError('Rejected', reason) } });
 
   return step(req, res, ['Awaiting Approval'], async (conn, po) => {
@@ -240,7 +240,7 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
     `SELECT l.*, i.Ingredient_Name AS name, i.Unit AS unit, i.Unit_Price AS currentPrice, i.Quantity AS stock
      FROM Purchase_Order_Line l JOIN Ingredient i ON i.Ingredient_ID = l.Ingredient_ID WHERE l.PO_ID = ? ORDER BY i.Ingredient_Name FOR UPDATE`, [po.PO_ID]);
   const got = req.body.lines ?? {};
-  const read = (id: string) => ({ qty: String(got[id]?.qty ?? '').trim(), expiry: String(got[id]?.expiry ?? '').trim() });
+  const read = (id: string) => ({ qty: noSpaces(got[id]?.qty), expiry: noSpaces(got[id]?.expiry) });
 
   // check every line first (each line's batch is received today)
   const errors: Record<string, string> = {};
@@ -284,7 +284,7 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
 
 // cancel a purchase order with a reason, any time before it is received (→ Cancelled)
 router.post('/po/:id/cancel', (req, res) => {
-  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const reason = typeof req.body.reason === 'string' ? cleanText(req.body.reason) : '';
   const error = poReasonError('Cancelled', reason);
   if (error) return res.status(400).json({ errors: { cancelReason: error } });
   return step(req, res, ['Draft', 'Awaiting Approval', 'Approved', 'Rejected'], async (conn, po) => {
@@ -301,10 +301,10 @@ async function supplierContext(companyId: string, exceptId: string) {
   return { names: names.map(r => r.n) };
 }
 
-// the Supplier columns the form fills in
+// the Supplier columns the form fills in (the form arrives cleaned: see cleanSupplier)
 const columnsOf = (f: Record<string, string>) => ({
-  Supplier_Name: f.supName.trim(), Contact_Person: f.supContact.trim(), Phone_No: phoneE164(f.supCountry, f.supPhone.trim()),
-  Email: f.supEmail.trim().toLowerCase(), Lead_Time_Days: Number(f.supLead), Payment_Terms: f.supTerms,
+  Supplier_Name: cleanText(f.supName), Contact_Person: cleanText(f.supContact), Phone_No: phoneE164(f.supCountry, noSpaces(f.supPhone)),
+  Email: noSpaces(f.supEmail).toLowerCase(), Lead_Time_Days: Number(noSpaces(f.supLead)), Payment_Terms: f.supTerms,
 });
 
 // load one supplier of this company
@@ -316,7 +316,7 @@ async function findSupplier(companyId: string, id: unknown) {
 // add a supplier (its ingredients are linked from each ingredient's form)
 router.post('/directory', async (req, res) => {
   const user: Person = res.locals.user;
-  const f = readForm(req.body);
+  const f = cleanSupplier(readForm(req.body));
   const errors = checkSupplier(f, await supplierContext(user.company_id, ''));
   if (hasErrors(errors)) return res.status(400).json({ errors });
   await transaction(async conn => {
@@ -332,7 +332,7 @@ router.put('/directory/:id', async (req, res) => {
   const user: Person = res.locals.user;
   const sup = await findSupplier(user.company_id, req.params.id);
   if (!sup) return res.status(404).json({ error: 'That supplier no longer exists.' });
-  const f = readForm(req.body);
+  const f = cleanSupplier(readForm(req.body));
   const errors = checkSupplier(f, await supplierContext(user.company_id, sup.Supplier_ID));
   if (hasErrors(errors)) return res.status(400).json({ errors });
   await transaction(async conn => {

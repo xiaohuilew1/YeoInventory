@@ -1,8 +1,13 @@
 // Menu rules used by both the browser and the API. The column rules come from the Menu_Item and
 // Recipe_Line schemas (schemas.ts); messages are copied from the UI description.
-import { Form, Errors } from './validate';
-import { Menu_Item, Recipe_Line, fieldErrors, columnErrors } from './schemas';
+import { Form, Errors, cleanForm } from './validate';
+import { Menu_Item, Recipe_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName } from './schemas';
 import { UNIT_GROUPS, MAX_RECIPE_LINES } from './codes';
+
+// the dish form as it is checked and saved: name and category cleaned, no spaces in the price
+export const cleanDish = (f: Form) => cleanForm(f, ['eName', 'eCat'], ['ePrice']);
+// recipe lines as they are checked and saved: no spaces in the quantity
+export const cleanRecipe = <T extends { qty: string | number }>(lines: T[]) => lines.map(l => ({ ...l, qty: noSpaces(l.qty) }));
 
 // a recipe line: which ingredient, how much per serving, in which unit
 export type RecipeLine = { ingredientId: string; qty: string | number; unit: string };
@@ -66,13 +71,13 @@ export type DishContext = { names: string[]; categories: string[]; ingredients: 
 
 // add / edit a menu item
 export function checkDish(f: Form, recipe: RecipeLine[], ctx: DishContext) {
-  const cat = (f.eCat ?? '').trim();
+  const cat = cleanText(f.eCat);
   const e: Errors = fieldErrors(Menu_Item, {
-    Item_Name: (f.eName ?? '').trim(), Category: cat, Selling_Price: (f.ePrice ?? '').trim(),
+    Item_Name: cleanText(f.eName), Category: cat, Selling_Price: noSpaces(f.ePrice),
   }, { Item_Name: 'eName', Category: 'eCat', Selling_Price: 'ePrice' });
 
-  // name: not already on this company's menu (Item_Name is unique per company)
-  if (!e.eName && ctx.names.includes((f.eName ?? '').trim().toLowerCase())) e.eName = 'This dish is already on your menu';
+  // name: not already on this company's menu (Item_Name is unique per company; the cleaned names are compared)
+  if (!e.eName && ctx.names.some(n => sameName(n, f.eName ?? ''))) e.eName = 'This dish is already on your menu';
 
   // category: one of the company's menu categories (added under Manage categories)
   if (!ctx.categories.length) e.eCat = 'Add a category first · Manage categories';
@@ -81,10 +86,10 @@ export function checkDish(f: Form, recipe: RecipeLine[], ctx: DishContext) {
   // recipe: optional (without one the item stays Unavailable), at most 30 lines; each line an active ingredient
   // used once (the key is item + ingredient), a good amount (Recipe_Line.Quantity_Per_Serving) and a unit
   // that converts to the ingredient's unit
-  const picked = recipe.filter(l => !!l.ingredientId || String(l.qty).trim() !== '');
+  const picked = recipe.filter(l => !!l.ingredientId || noSpaces(l.qty) !== '');
   const ids = picked.map(l => l.ingredientId);
   const bad = picked.find(l => !ctx.ingredients.some(i => i.id === l.ingredientId));
-  const qtyError = picked.map(l => columnErrors(Recipe_Line, { Quantity_Per_Serving: String(l.qty).trim() }).Quantity_Per_Serving).find(Boolean);
+  const qtyError = picked.map(l => columnErrors(Recipe_Line, { Quantity_Per_Serving: noSpaces(l.qty) }).Quantity_Per_Serving).find(Boolean);
   const unitOk = (l: RecipeLine) => recipeUnits(ctx.ingredients.find(i => i.id === l.ingredientId)!.unit).includes(l.unit);
   if (picked.length > MAX_RECIPE_LINES) e.eRecipe = `A recipe can have at most ${MAX_RECIPE_LINES} ingredients`;
   else if (bad) e.eRecipe = 'Choose an ingredient from the list';

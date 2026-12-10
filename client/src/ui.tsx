@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { request } from './api';
 import { daysUntil } from '../../shared/ingredients';
 import { label, AUDIT_LABEL } from '../../shared/codes';
+import { cleanText, noSpaces } from '../../shared/schemas';
 
 export type Toast = (msg: string, kind?: 'ok' | 'err' | 'nt') => void;
 // a category (plain text on each row): id is its name; system = one of the system's own list
@@ -46,6 +47,24 @@ export const firstName = (name: string) => name.trim().split(' ')[0];
 
 // money: 1234.5 becomes "RM 1,234.50"
 export const rm = (v: number) => 'RM ' + v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// ---------- text cleaning while typing ----------
+
+// What a text box keeps as someone types or pastes: no space first and never two in a row (tabs, line breaks and
+// non-breaking spaces count as spaces); the end is trimmed when the box is left (cleanText). A `compact` box (email,
+// phone, lead time, numbers) keeps no spaces at all. The cursor stays where it was. A dropdown passes through as it
+// is. Use it in onChange:   onChange={e => set('supName', typed(e.target))}
+export function typed(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, compact = false) {
+  if (el instanceof HTMLSelectElement) return el.value;
+  const clean = (v: string) => (compact ? noSpaces(v) : v.replace(/\s+/g, ' ').replace(/^ /, ''));
+  const raw = el.value, v = clean(raw);
+  if (v !== raw) {
+    const at = clean(raw.slice(0, el.selectionStart ?? raw.length)).length;
+    // after React has written the cleaned value back (email boxes have no cursor to move, hence the try)
+    requestAnimationFrame(() => { try { if (document.activeElement === el) el.setSelectionRange(at, at); } catch { /* no cursor */ } });
+  }
+  return v;
+}
 
 // ---------- modal and toast plumbing ----------
 
@@ -181,7 +200,7 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
 
   // rename when the field is left (an empty name or no change puts the old name back)
   async function rename(c: Category, input: HTMLInputElement) {
-    const name = input.value.trim();
+    const name = cleanText(input.value);
     if (!name || name === c.name) { input.value = c.name; return; }
     const r = await call(base, 'PUT', `${path}/${encodeURIComponent(c.id)}`, { name });
     if (!r.ok) { input.value = c.name; return toast(r.data.error || 'Something went wrong. Try again.', 'err'); }
@@ -199,7 +218,7 @@ export function ListModal({ base, path, noun, list, items, plural, title, note, 
 
   // add a name to the list
   async function add() {
-    const name = newName.trim();
+    const name = cleanText(newName);
     if (!name) return toast(`Give the new ${noun} a name`, 'err');
     const r = await call(base, 'POST', path, { name });
     if (!r.ok) return toast(r.data.error || 'Something went wrong. Try again.', 'err');

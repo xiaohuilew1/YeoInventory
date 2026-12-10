@@ -4,13 +4,13 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, manages } from './api';
-import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen } from './ui';
+import { call, rm, useModal, useToast, Field, CloseButton, Icon, P, stroke, ListModal, AuditModal, Toast, Category, Layer, layerOpen, typed } from './ui';
 import { IngredientModal, type IngredientsData, type AddedIngredient } from './Ingredients';
 import { Form, hasErrors } from '../../shared/validate';
 import { fmtQty } from '../../shared/ingredients';
 import {
   RecipeLine, MenuIngredient, availability, dishCost, marginOf, needed, isLacking,
-  recipeUnits, defaultRecipeUnit, completeLines, checkDish,
+  recipeUnits, defaultRecipeUnit, completeLines, checkDish, cleanDish, cleanRecipe,
 } from '../../shared/menu';
 
 // ids follow the data dictionary: M0001 (menu item), I0001 (ingredient); an item keeps its category's name
@@ -489,13 +489,16 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
     setRows([...rows, blankRow()]);
   }
 
-  // save: check everything, then add or update through the API
+  // save: clean and check everything, then add or update through the API
   async function save() {
     setTouched({ eName: true, eCat: true, ePrice: true, eRecipe: true });
-    const local = checkDish(f, rows, ctx);
+    const clean = cleanDish(f), lines = cleanRecipe(rows);
+    setF(clean);
+    setRows(lines);
+    const local = checkDish(clean, lines, ctx);
     if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
-    const body = { ...f, recipe: completeLines(rows).map(({ ingredientId, qty, unit }) => ({ ingredientId, qty, unit })) };
+    const body = { ...clean, recipe: completeLines(lines).map(({ ingredientId, qty, unit }) => ({ ingredientId, qty, unit })) };
     const r = d ? await send('PUT', '/' + d.id, body) : await send('POST', '', body);
     if (!r.ok) {
       setState('');
@@ -521,7 +524,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
       <div className="mb">
         <Field id="eName" label="Name" error={err('eName')}>
           <input className="fld" id="eName" type="text" placeholder="e.g. Kaya butter croissant" value={f.eName}
-            onChange={e => set('eName', e.target.value)} onBlur={() => setTouched(t => ({ ...t, eName: true }))} />
+            onChange={e => set('eName', typed(e.target))} onBlur={() => { set('eName', cleanDish(f).eName); setTouched(t => ({ ...t, eName: true })); }} />
         </Field>
         <div className="frow">
           <Field id="eCat" label="Category" error={err('eCat')}>
@@ -536,7 +539,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
           </Field>
           <Field id="ePrice" label="Selling price (RM)" error={err('ePrice')}>
             <input className="fld nospin" id="ePrice" type="number" min="0" step="0.10" placeholder="0.00" value={f.ePrice}
-              onChange={e => set('ePrice', e.target.value)} onBlur={() => setTouched(t => ({ ...t, ePrice: true }))} />
+              onChange={e => set('ePrice', typed(e.target, true))} onBlur={() => { set('ePrice', cleanDish(f).ePrice); setTouched(t => ({ ...t, ePrice: true })); }} />
           </Field>
         </div>
         <Field label="Recipe · without one the item stays Unavailable" error={err('eRecipe')}>
@@ -552,7 +555,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
                   <div className="combo">
                     <input className="fld ingq" type="text" placeholder="Search ingredient…" autoComplete="off" aria-label="Ingredient" value={r.query}
                       onFocus={() => setListFor(i)} onBlur={() => setTimeout(() => setListFor(c => (c === i ? null : c)), 120)}
-                      onChange={e => { setRow(i, { query: e.target.value, ingredientId: '', unit: '' }); setListFor(i); }}
+                      onChange={e => { setRow(i, { query: typed(e.target), ingredientId: '', unit: '' }); setListFor(i); }}
                       onKeyDown={e => { if (e.key === 'Escape' && listFor === i) { e.stopPropagation(); setListFor(null); } }} />
                     <div className="clist" hidden={listFor !== i}>
                       {hits.length
@@ -564,7 +567,7 @@ function DishModal({ data, ings, editing, close, toast, saved, reload }:
                     </div>
                   </div>
                   <input className="fld qty" type="number" min="0" step="any" placeholder="Qty" aria-label="Quantity per serving" value={r.qty}
-                    onChange={e => setRow(i, { qty: e.target.value })} />
+                    onChange={e => setRow(i, { qty: typed(e.target, true) })} />
                   {ing ? <>
                     {units.length > 1
                       ? <select className="fld us" aria-label="Unit" value={r.unit} onChange={e => setRow(i, { unit: e.target.value })}>{units.map(u => <option key={u} value={u}>{u}</option>)}</select>

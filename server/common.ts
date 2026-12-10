@@ -5,7 +5,7 @@
 // Table and column names come from our own code, never from the request.
 import { Router } from 'express';
 import { db, transaction, logAudit, nextId, Person } from './db';
-import { readForm } from '../shared/validate';
+import { readForm, cleanText, sameName } from '../shared/validate';
 import { Category, columnErrors } from '../shared/schemas';
 import type { CategoryType } from '../shared/codes';
 
@@ -35,7 +35,7 @@ export function listNameError(o: ListOptions, name: string, others: string[]) {
   const msg = (m: string) => (o.noun === 'location' ? m.replace('Category name', 'Location name').replace('category name', 'location name') : m);
   if (!name) return o.noun === 'location' ? 'Give the new location a name' : 'Give the new category a name';
   if (e) return msg(e);
-  if (others.some(x => x.toLowerCase() === name.toLowerCase())) return o.noun === 'location' ? 'That location already exists' : 'That category already exists';
+  if (others.some(x => sameName(x, name))) return o.noun === 'location' ? 'That location already exists' : 'That category already exists';
   return '';
 }
 
@@ -53,7 +53,7 @@ export function listRoutes(router: Router, o: ListOptions) {
   // add a name
   router.post(o.path, async (req, res) => {
     const user: Person = res.locals.user;
-    const name = readForm(req.body).name?.trim() ?? '';
+    const name = cleanText(readForm(req.body).name);
     const error = listNameError(o, name, (await listItems(o, user.company_id)).map(c => c.name));
     if (error) return res.status(400).json({ error });
     const id = await addName(user, o, name);
@@ -66,7 +66,7 @@ export function listRoutes(router: Router, o: ListOptions) {
     const list = await listItems(o, user.company_id);
     const item = list.find(c => c.id === req.params.id);
     if (!item) return res.status(404).json({ error: `That ${o.noun} no longer exists.` });
-    const name = readForm(req.body).name?.trim() ?? '';
+    const name = cleanText(readForm(req.body).name);
     const error = listNameError(o, name, list.filter(c => c !== item).map(c => c.name));
     if (error) return res.status(400).json({ error });
     if (name === item.name) return res.json({ ok: true, message: 'Nothing changed' });

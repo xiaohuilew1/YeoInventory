@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { db, transaction, logAudit, changes, Person } from './db';
-import { readForm, hasErrors } from '../shared/validate';
+import { readForm, hasErrors, cleanText } from '../shared/validate';
 import { checkMe, checkCompanyProfile, checkPassword, avoidWords, companyTypeOf, e164 } from '../shared/profile';
 import { SIGN_IN_METHOD, oneOf } from '../shared/codes';
 import { googleAccount } from './google';
@@ -84,7 +84,7 @@ router.put('/me', only('BO'), async (req, res) => {
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
   const old = await ownerRow(me.id);
-  const next = { Owner_Name: f.sName.trim(), Email: f.sEmail.trim().toLowerCase() };
+  const next = { Owner_Name: cleanText(f.sName), Email: f.sEmail.trim().toLowerCase() };
   const diff = changes(old, next);
   if (!diff) return res.json({ ok: true, changed: [] });
   await transaction(async conn => {
@@ -105,8 +105,8 @@ router.put('/company', only('BO'), async (req, res) => {
   if (hasErrors(errors)) return res.status(400).json({ errors });
   const old = await ownerRow(me.id);
   const next = {
-    Company_Name: f.coName.trim(), Business_Type: companyTypeOf(f), Company_Contact_No: e164(f.coCountry, f.coPhoneNum),
-    Company_Address: f.coAddr.trim(),
+    Company_Name: cleanText(f.coName), Business_Type: companyTypeOf(f), Company_Contact_No: e164(f.coCountry, f.coPhoneNum),
+    Company_Address: cleanText(f.coAddr),
   };
   const diff = changes(old, next);
   if (!diff) return res.json({ ok: true, changed: [] });

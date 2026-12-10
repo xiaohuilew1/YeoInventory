@@ -7,7 +7,7 @@
 //   · quantities are kept to 3 decimal places (DECIMAL(10,3)), as the data dictionary says
 import type { PoolConnection } from 'mysql2/promise';
 import { nextId, logAudit, personColumns, r3, Person } from './db';
-import { Batch, Stock_Movement, columnErrors, today, now } from '../shared/schemas';
+import { Batch, Stock_Movement, columnErrors, today, now, cleanText } from '../shared/schemas';
 import { COUNT_CORRECTION, type MovementType } from '../shared/codes';
 import { checkLow } from './notify';
 import { refreshAvailability } from './availability';
@@ -43,7 +43,7 @@ export async function addMovement(conn: PoolConnection, who: Who, m: {
   if (byPerson && who.system) throw new Error(`A ${m.type} is recorded by a person`);
   const row = {
     Movement_ID: await nextId(conn, 'Stock_Movement', 'Movement_ID', 'SM', 8),
-    Movement_Type: m.type, Quantity: r3(m.qty), Reason: m.reason || null, Note: m.note || null, Movement_Date: now(),
+    Movement_Type: m.type, Quantity: r3(m.qty), Reason: cleanText(m.reason) || null, Note: cleanText(m.note) || null, Movement_Date: now(),
     Batch_ID: m.batchId, Order_ID: m.orderId ?? null,
     ...(byPerson ? personColumns(who) : { Business_Owner_ID: null, Administrator_ID: null, General_Staff_ID: null }),
   };

@@ -33,9 +33,20 @@ const decimals = (v: string) => (v.trim().split('.')[1] ?? '').length;
 // the shortest any text field may be (data dictionary: minimum length of text fields is 2 characters)
 export const MIN_TEXT = 2;
 
-// text: required, then at least / at most a number of characters, then (optionally) allowed characters
+// ---------- text cleaning: what every text field saves ----------
+
+// no spaces at the start or end, and any run of spaces, tabs, line breaks or non-breaking spaces between two words
+// becomes one space: "  Ah   Huat  Egg Supply " → "Ah Huat Egg Supply"
+export const cleanText = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+// email, phone, lead time and every number field: no spaces at all
+export const noSpaces = (v: unknown) => String(v ?? '').replace(/\s+/g, '');
+// the same name once both are cleaned, capital letters ignored ("Dairy   & eggs" is "Dairy & Eggs")
+export const sameName = (a: string, b: string) => cleanText(a).toLowerCase() === cleanText(b).toLowerCase();
+
+// text: required, then at least / at most a number of characters, then (optionally) allowed characters.
+// The rules check the cleaned text, which is also what the API saves.
 function text(o: { required: string; min?: [number, string]; max: [number, string]; chars?: [RegExp, string] }) {
-  let s = z.string().trim().min(1, o.required);
+  let s = z.string().overwrite(cleanText).min(1, o.required);
   if (o.min) s = s.min(o.min[0], o.min[1]);
   s = s.max(o.max[0], o.max[1]);
   if (o.chars) s = s.regex(o.chars[0], o.chars[1]);
@@ -44,7 +55,7 @@ function text(o: { required: string; min?: [number, string]; max: [number, strin
 
 // text that may be left empty; when it is filled in it has at least 2 and at most a number of characters
 const optionalText = (max: number, tooLong: string, tooShort: string) =>
-  z.string().trim().max(max, tooLong).refine(v => v === '' || v.length >= MIN_TEXT, tooShort);
+  z.string().overwrite(cleanText).max(max, tooLong).refine(v => v === '' || v.length >= MIN_TEXT, tooShort);
 
 // one value from a fixed list
 const oneOf = (list: readonly (string | number)[], message: string) =>
@@ -52,7 +63,7 @@ const oneOf = (list: readonly (string | number)[], message: string) =>
 
 // a number typed into a field: required, numbers only, within a range, at most N decimal places
 function decimal(o: { required: string; numeric: string; above0?: string; min: number; max: number; range: string; places: number; placesMsg: string }) {
-  return z.string().trim()
+  return z.string().overwrite(noSpaces)
     .min(1, o.required)
     .refine(v => v === '' || plainNumber(v), o.numeric)
     .refine(v => !o.above0 || !plainNumber(v) || Number(v) > 0, o.above0 ?? '')
@@ -62,7 +73,7 @@ function decimal(o: { required: string; numeric: string; above0?: string; min: n
 
 // a whole number within a range
 const whole = (min: number, max: number, message: string) =>
-  z.string().trim().refine(v => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, message);
+  z.string().overwrite(noSpaces).refine(v => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, message);
 
 // the id format of every table (data dictionary): two letters and 4 digits for people, a letter and digits otherwise
 export const ID = {
@@ -306,9 +317,9 @@ export const Supplier = z.object({
     max: [100, 'Keep the contact name to 100 characters or fewer'], chars: [NAME_CHARS, "Use letters, spaces and / @ ' . - only"],
   }),
   Phone_No: z.string().regex(phonePattern, 'Enter a valid phone number'),
-  Email: z.string().trim().min(1, 'Enter a valid email address').max(EMAIL_MAX, 'Keep the email to 254 characters or fewer')
+  Email: z.string().overwrite(noSpaces).min(1, 'Enter a valid email address').max(EMAIL_MAX, 'Keep the email to 254 characters or fewer')
     .refine(v => v.length >= 6 && emailPattern.test(v), 'Enter a valid email address'),
-  Lead_Time_Days: z.string().trim().min(1, 'Choose a lead time')
+  Lead_Time_Days: z.string().overwrite(noSpaces).min(1, 'Choose a lead time')
     .refine(v => v === '' || (/^\d+$/.test(v) && Number(v) <= LEAD_MAX), 'Lead time must be a whole number of days from 0 to 90'),
   Payment_Terms: oneOf(PAYMENT_TERMS, 'Choose payment terms'),
   Status: z.enum(RECORD_STATUS),

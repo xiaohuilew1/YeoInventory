@@ -4,10 +4,10 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User } from './api';
-import { call, rm, fmtDate, firstName, useModal, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke } from './ui';
-import { Form, hasErrors } from '../../shared/validate';
+import { call, rm, fmtDate, firstName, useModal, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
+import { Form, hasErrors, cleanText, noSpaces } from '../../shared/validate';
 import { fmtQty, todayIso, expiryError } from '../../shared/ingredients';
-import { checkSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
+import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
@@ -587,10 +587,12 @@ function PdfModal({ po, data, close, toast, done }:
   // reject: first click shows the reason box, second click sends it
   async function reject() {
     if (!rejecting) { setRejecting(true); setTimeout(() => document.getElementById('apReason')?.focus(), 0); return; }
-    const e = poReasonError('Rejected', reason);
+    const clean = cleanText(reason);
+    setReason(clean);
+    const e = poReasonError('Rejected', clean);
     if (e) { setErr(e); return document.getElementById('apReason')?.focus(); }
     setBusy(true);
-    const r = await send('POST', `/po/${po.id}/reject`, { reason });
+    const r = await send('POST', `/po/${po.id}/reject`, { reason: clean });
     setBusy(false);
     if (!r.ok) return setErr(r.data.errors?.apReason || r.data.error || 'Something went wrong. Try again.');
     done(r.data.message, 'Returned with your reason · it can be edited and sent again.');
@@ -644,7 +646,7 @@ function PdfModal({ po, data, close, toast, done }:
           <div className={'f' + (err ? ' invalid' : '')} style={{ marginTop: 14 }}>
             <label htmlFor="apReason">Rejection reason</label>
             <input className="fld" id="apReason" type="text" maxLength={255} placeholder="e.g. over budget this week, wrong quantity" value={reason}
-              onChange={e => { setReason(e.target.value); if (e.target.value.trim()) setErr(''); }} />
+              onChange={e => { setReason(typed(e.target)); if (e.target.value.trim()) setErr(''); }} onBlur={() => setReason(cleanText(reason))} />
             <p className="ferr">{err}</p>
           </div>
         )}
@@ -740,11 +742,13 @@ function CancelModal({ po, close, done }: { po: Po; close: () => void; done: (ti
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function confirm() {
-    const e = poReasonError('Cancelled', reason);
+    const clean = cleanText(reason);
+    setReason(clean);
+    const e = poReasonError('Cancelled', clean);
     setErr(e);
     if (e) return document.getElementById('cancelReason')?.focus();
     setBusy(true);
-    const r = await send('POST', `/po/${po.id}/cancel`, { reason });
+    const r = await send('POST', `/po/${po.id}/cancel`, { reason: clean });
     setBusy(false);
     if (!r.ok) return setErr(r.data.errors?.cancelReason || r.data.error || 'Something went wrong. Try again.');
     done(r.data.message, 'Nothing was received · the reason stays on the purchase order.');
@@ -757,7 +761,7 @@ function CancelModal({ po, close, done }: { po: Po; close: () => void; done: (ti
           {po.supplier} · {rm(po.total)} · {po.status}. A cancelled purchase order can’t be reopened.</p>
         <div className={'f' + (err ? ' invalid' : '')}><label htmlFor="cancelReason">Reason</label>
           <input className="fld" id="cancelReason" type="text" maxLength={255} placeholder="e.g. supplier out of stock, ordered elsewhere" value={reason}
-            onChange={e => { setReason(e.target.value); if (e.target.value.trim()) setErr(''); }} />
+            onChange={e => { setReason(typed(e.target)); if (e.target.value.trim()) setErr(''); }} onBlur={() => setReason(cleanText(reason))} />
           <p className="ferr">{err}</p>
         </div>
         <div className="mfoot">
@@ -790,14 +794,18 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
   const err = (id: string) => (!state && touched[id] ? errors[id] : '');
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
   const set = (id: string, v: string) => { setF(p => ({ ...p, [id]: v })); setServerErrors(({ [id]: _, ...rest }) => rest); };
+  // leaving a box: it shows its cleaned text (trimmed; no spaces at all in email and lead time), then its error
+  const leave = (id: string) => { set(id, cleanSupplier(f)[id]); touch(id); };
 
-  // save: check everything, then add or update through the API
+  // save: clean and check everything, then add or update through the API
   async function save() {
     setTouched({ supName: true, supContact: true, supPhone: true, supEmail: true, supLead: true, supTerms: true });
-    const local = checkSupplier(f, ctx);
+    const clean = cleanSupplier(f);
+    setF(clean);
+    const local = checkSupplier(clean, ctx);
     if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
-    const r = s ? await send('PUT', `/directory/${s.id}`, f) : await send('POST', '/directory', f);
+    const r = s ? await send('PUT', `/directory/${s.id}`, clean) : await send('POST', '/directory', clean);
     if (!r.ok) { setState(''); return setServerErrors(r.data.errors ?? { supName: r.data.error || 'Something went wrong. Try again.' }); }
     setState('saved');
     setTimeout(() => saved(r.data.message), 700);
@@ -811,11 +819,11 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
       </div>
       <div className="mb">
         <Field id="supName" label="Company name" error={err('supName')}>
-          <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', e.target.value)} onBlur={() => touch('supName')} />
+          <input className="fld" id="supName" type="text" placeholder="e.g. Bintang Spice Trading Sdn Bhd" maxLength={100} value={f.supName} onChange={e => set('supName', typed(e.target))} onBlur={() => leave('supName')} />
         </Field>
         <div className="frow">
           <Field id="supContact" label="Contact person" error={err('supContact')}>
-            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', e.target.value)} onBlur={() => touch('supContact')} />
+            <input className="fld" id="supContact" type="text" placeholder="e.g. Faridah Ismail" maxLength={100} value={f.supContact} onChange={e => set('supContact', typed(e.target))} onBlur={() => leave('supContact')} />
           </Field>
           <Field id="supPhone" label="Phone number" error={err('supPhone')}>
             <PhoneInput id="supPhone" iso={f.supCountry} phone={f.supPhone} placeholder={f.supCountry === 'MY' ? '03-1234 5678' : undefined}
@@ -823,11 +831,11 @@ function SupplierModal({ editing, suppliers, close, saved }: { editing: Supplier
           </Field>
         </div>
         <Field id="supEmail" label="Email" error={err('supEmail')}>
-          <input className="fld" id="supEmail" type="email" placeholder="orders@supplier.com" maxLength={254} autoComplete="off" value={f.supEmail} onChange={e => set('supEmail', e.target.value)} onBlur={() => touch('supEmail')} />
+          <input className="fld" id="supEmail" type="email" placeholder="orders@supplier.com" maxLength={254} autoComplete="off" value={f.supEmail} onChange={e => set('supEmail', typed(e.target, true))} onBlur={() => leave('supEmail')} />
         </Field>
         <div className="frow">
           <Field id="supLead" label="Lead time (days)" error={err('supLead')}>
-            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', e.target.value)} onBlur={() => touch('supLead')} />
+            <input className="fld num" id="supLead" type="number" min="0" max="90" step="1" value={f.supLead} onChange={e => set('supLead', typed(e.target, true))} onBlur={() => leave('supLead')} />
           </Field>
           <Field id="supTerms" label="Payment terms" error={err('supTerms')}>
             <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select>

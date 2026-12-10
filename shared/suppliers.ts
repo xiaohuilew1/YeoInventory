@@ -1,13 +1,16 @@
 // Supplier and purchase order rules used by both the browser and the API. The column rules come from the
 // Supplier, Purchase_Order and Purchase_Order_Line schemas (schemas.ts); messages are copied from the UI description.
-import { Form, Errors, phoneError } from './validate';
-import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors } from './schemas';
+import { Form, Errors, phoneError, cleanForm } from './validate';
+import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName } from './schemas';
 import { PAYMENT_TERMS, MAX_PO_LINES, MAX_PO_TOTAL } from './codes';
 
 export const paymentTerms = PAYMENT_TERMS;
 
-// read a field as trimmed text (missing fields count as empty)
-const get = (f: Form, key: string) => (f[key] ?? '').trim();
+// read a field as cleaned text (missing fields count as empty)
+const get = (f: Form, key: string) => cleanText(f[key]);
+
+// the add / edit supplier form as it is checked and saved: names cleaned, no spaces in phone, email or lead time
+export const cleanSupplier = (f: Form) => cleanForm(f, ['supName', 'supContact'], ['supPhone', 'supEmail', 'supLead']);
 
 // add / edit supplier: name, contact person, phone (with country), email, lead time (0 to 90 days) and terms
 export function checkSupplier(f: Form, ctx: { names: string[] }) {
@@ -17,7 +20,7 @@ export function checkSupplier(f: Form, ctx: { names: string[] }) {
   }, { Supplier_Name: 'supName', Contact_Person: 'supContact', Email: 'supEmail', Lead_Time_Days: 'supLead', Payment_Terms: 'supTerms' });
 
   // name: not already in this company's directory (Supplier_Name is unique per company, capital letters ignored)
-  if (!e.supName && ctx.names.includes(get(f, 'supName').toLowerCase())) e.supName = 'This supplier is already in your directory';
+  if (!e.supName && ctx.names.some(n => sameName(n, get(f, 'supName')))) e.supName = 'This supplier is already in your directory';
 
   // phone: E.164, from the country picked and the number typed
   const phone = phoneError(get(f, 'supCountry'), f.supPhone ?? '', 'Enter a valid phone number');
@@ -47,7 +50,7 @@ export type PoLineInput = { ingredientId: string; qty: string; price: string };
 // unit price above 0; the total no more than RM 9,999,999.99. Returns the first problem per line ('' when fine).
 export function checkPoLines(lines: PoLineInput[], supplierIngredients: string[]) {
   const rows = lines.map(l => {
-    const e = columnErrors(Purchase_Order_Line, { Ingredient_ID: l.ingredientId, Quantity_Ordered: String(l.qty).trim(), Unit_Price: String(l.price).trim() });
+    const e = columnErrors(Purchase_Order_Line, { Ingredient_ID: l.ingredientId, Quantity_Ordered: noSpaces(l.qty), Unit_Price: noSpaces(l.price) });
     if (!e.Ingredient_ID && !supplierIngredients.includes(l.ingredientId)) e.Ingredient_ID = 'This supplier doesn’t supply that ingredient';
     return e.Ingredient_ID || e.Quantity_Ordered || e.Unit_Price || '';
   });
@@ -65,4 +68,4 @@ export const poTotal = (lines: { qty: string | number; price: string | number }[
 
 // the reason to reject or cancel a purchase order (Purchase_Order.Reason): required, 2 to 255 characters
 export const poReasonError = (status: 'Rejected' | 'Cancelled', v: string) =>
-  columnErrors(Purchase_Order, { Status: status, Reason: (v ?? '').trim() }).Reason ?? '';
+  columnErrors(Purchase_Order, { Status: status, Reason: cleanText(v) }).Reason ?? '';

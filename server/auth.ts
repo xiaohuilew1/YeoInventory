@@ -11,7 +11,7 @@ import crypto from 'crypto';
 import { db, transaction, nextId, logAudit, systemActor, Person } from './db';
 import {
   readForm, hasErrors, checkSignin, checkRegister, checkCompany, checkCode, checkForgot, checkNewPassword, passcodeError,
-  phoneE164, businessTypeOf,
+  phoneE164, businessTypeOf, cleanText,
 } from '../shared/validate';
 import { Business_Owner, columnErrors, NAME_CHARS } from '../shared/schemas';
 import { googleAccount, googleClientId } from './google';
@@ -285,7 +285,7 @@ router.post('/register', async (req, res) => {
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
   // keep the details in the session until the email is confirmed and the company is set up
-  req.session.signup = { name: f.rgName.trim(), email, hash: await bcrypt.hash(f.rgPass, 10), googleId: null, verified: false };
+  req.session.signup = { name: cleanText(f.rgName), email, hash: await bcrypt.hash(f.rgPass, 10), googleId: null, verified: false };
   res.json({ ok: true, email, ...(await newCode(req, 'register', email)) });
 });
 
@@ -316,8 +316,8 @@ router.post('/company', async (req, res) => {
       const code = await nextId(conn, 'Business_Owner', 'Company_Code', 'YEO-', 4);
       const row = {
         Business_Owner_ID: id, Owner_Name: signup.name, Email: signup.email, Password: signup.hash, Google_ID: signup.googleId,
-        Sign_In_Method: signup.googleId ? 'Google' : 'Password', Company_Name: f.cpName.trim(), Business_Type: businessTypeOf(f),
-        Company_Address: f.cpAddr.trim(), Company_Contact_No: phoneE164(f.cpCountry, f.cpPhone.trim()), Company_Code: code,
+        Sign_In_Method: signup.googleId ? 'Google' : 'Password', Company_Name: cleanText(f.cpName), Business_Type: businessTypeOf(f),
+        Company_Address: cleanText(f.cpAddr), Company_Contact_No: phoneE164(f.cpCountry, f.cpPhone.trim()), Company_Code: code,
         Failed_Attempts: 0, Locked_Until: null, Status: 'Active',
       };
       // the whole row passes the Business_Owner schema before it is saved

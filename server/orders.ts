@@ -11,7 +11,7 @@ import { Router } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, idOf, ID, changes, recordId, whoSql, Person } from './db';
 import { reasonError, linesError, orderTotal, totalError, canComplete, canEdit, canVoid, canArchive, OrderLineInput } from '../shared/orders';
-import { isRealDate } from '../shared/schemas';
+import { isRealDate, cleanText } from '../shared/schemas';
 import { MAX_ORDER_ITEMS, type OrderStatus } from '../shared/codes';
 import { auditRoute } from './audit';
 import { returnOrderStock } from './stock';
@@ -111,7 +111,7 @@ router.post('/:id/complete', async (req, res) => {
 router.put('/:id', manage, async (req, res) => {
   const user: Person = res.locals.user;
   const lines = readLines(req.body);
-  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const reason = typeof req.body.reason === 'string' ? cleanText(req.body.reason) : '';
   try {
     const result = await transaction(async conn => {
       const o = await lockOrder(conn, user.company_id, req.params.id);
@@ -169,7 +169,7 @@ router.put('/:id', manage, async (req, res) => {
 // void an order with a reason (business owner / administrator)
 router.post('/:id/void', manage, async (req, res) => {
   const user: Person = res.locals.user;
-  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const reason = typeof req.body.reason === 'string' ? cleanText(req.body.reason) : '';
   const error = reasonError(reason);
   if (error) return res.status(400).json({ errors: { voidReason: error } });
 

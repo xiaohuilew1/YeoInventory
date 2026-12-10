@@ -1,7 +1,7 @@
 // Ingredient checks used by both the browser and the API. The column rules come from the Ingredient,
 // Batch and Stock_Movement schemas (schemas.ts); messages are copied from the UI description.
-import { Form, Errors } from './validate';
-import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today, reasonError } from './schemas';
+import { Form, Errors, cleanForm } from './validate';
+import { Ingredient, Batch, Stock_Movement, fieldErrors, columnErrors, today, reasonError, cleanText, noSpaces, sameName } from './schemas';
 import { REMOVAL_REASONS, COUNT_CORRECTION } from './codes';
 export { plainNumber } from './schemas';
 
@@ -17,8 +17,14 @@ export const units = unitGroups.flatMap(([, list]) => list);
 // a stock count saves "Count correction" itself
 export const removeReasons = REMOVAL_REASONS.filter(r => r !== COUNT_CORRECTION);
 
-// read a field as trimmed text (missing fields count as empty)
-const get = (f: Form, key: string) => (f[key] ?? '').trim();
+// read a field as cleaned text (missing fields count as empty)
+const get = (f: Form, key: string) => cleanText(f[key]);
+
+// the ingredient forms as they are checked and saved: text cleaned (trimmed, one space between words), and no
+// spaces at all in quantities, prices and dates. Covers Add / Edit ingredient and the three Update stock tabs.
+export const cleanIngredient = (f: Form) => cleanForm(f,
+  ['aName', 'aCat', 'aUnit', 'aSup', 'aLoc', 'adjBatch', 'adjReason', 'adjOther', 'adjNote', 'cntReason'],
+  ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'cntQty']);
 
 // a quantity rounded to the 3 decimal places the database keeps (DECIMAL(10,3))
 export const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -76,7 +82,7 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
   });
 
   // name: not already in this company's register (Ingredient_Name is unique per company)
-  if (!e.aName && ctx.names.includes(get(f, 'aName').toLowerCase())) e.aName = 'This ingredient is already in your register';
+  if (!e.aName && ctx.names.some(n => sameName(n, get(f, 'aName')))) e.aName = 'This ingredient is already in your register';
 
   // category and storage location: one of the company's own (added under Manage categories / locations)
   if (!ctx.categories.length) e.aCat = 'Add a category first · Manage categories';
@@ -122,7 +128,7 @@ export const removalReason = (f: Form) => (get(f, 'adjReason') === 'Others' ? ge
 export function checkRemove(f: Form, unit: string, batches: { id: string; qty: number }[]) {
   const e: Errors = {};
   const qty = quantityError(f.adjQty ?? '', 'Quantity');
-  const v = Number(f.adjQty);
+  const v = Number(noSpaces(f.adjQty));
   const batch = batches.find(b => b.id === get(f, 'adjBatch'));
   if (!batch) e.adjBatch = 'Choose which batch this comes from';
   if (qty) e.adjQty = qty;
@@ -139,7 +145,7 @@ export function checkRemove(f: Form, unit: string, batches: { id: string; qty: n
 // record a stock count: the quantity counted (0 or more) and why (saved as the note of the correction)
 export function checkCount(f: Form, system: number) {
   const e: Errors = {};
-  const counted = get(f, 'cntQty');
+  const counted = noSpaces(f.cntQty);
   const qty = fieldErrors(Ingredient, { Quantity: counted }, { Quantity: 'cntQty' }).cntQty;
   if (qty) e.cntQty = qty === 'Initial quantity is required' ? 'Enter the quantity you counted' : qty;
   else if (Math.abs(Number(counted) - system) < 1e-9) e.cntQty = 'That matches the system quantity · nothing to correct';

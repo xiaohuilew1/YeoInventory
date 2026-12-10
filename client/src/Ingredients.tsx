@@ -3,17 +3,21 @@
 // Everyone does the daily work; the business owner and administrators also manage the register.
 // Markup, CSS and copy follow design/ingredients.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
-import type { CSSProperties, FormEvent } from 'react';
+import type { ChangeEvent, CSSProperties, FormEvent } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
-  ListModal, AuditModal, Category, Layer, layerOpen, Toast,
+  ListModal, AuditModal, Category, Layer, layerOpen, Toast, typed,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import {
   unitGroups, removeReasons, fmtQty, round3, todayIso, daysUntil, expiryStatus,
-  checkIngredient, checkReceive, checkRemove, checkCount,
+  checkIngredient, checkReceive, checkRemove, checkCount, cleanIngredient,
 } from '../../shared/ingredients';
+
+// the fields of the ingredient forms that take no spaces at all (numbers and dates); every other text box keeps
+// one space between words (cleanIngredient decides what is saved)
+const COMPACT = ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'cntQty'];
 import { COUNT_CORRECTION, type MovementType } from '../../shared/codes';
 
 // ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier)
@@ -509,28 +513,36 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
     setServerErrors(({ [id]: _, ...rest }) => rest);
   }
   const touch = (id: string) => setTouched(t => ({ ...t, [id]: true }));
-  const bind = (id: string) => ({ id, value: f[id], onChange: (e: { target: { value: string } }) => set(id, e.target.value), onBlur: () => touch(id) });
+  // a box cleans what is typed (one space between words; none at all in numbers and dates) and, when it is
+  // left, shows its cleaned text before its error
+  const bind = (id: string) => ({
+    id, value: f[id],
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => set(id, typed(e.target, COMPACT.includes(id))),
+    onBlur: () => { set(id, cleanIngredient(f)[id]); touch(id); },
+  });
 
   // the company's first category or location, added from this form, is chosen for the user
   const catCount = data.categories.length, locCount = data.locations.length;
   useEffect(() => { if (catCount === 1 && !f.aCat) set('aCat', data.categories[0].name); }, [catCount]);
   useEffect(() => { if (locCount === 1 && !f.aLoc) set('aLoc', data.locations[0].name); }, [locCount]);
 
-  // save: check everything, then add or update through the API
+  // save: clean and check everything, then add or update through the API
   async function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(allTouched());
-    const local = checkIngredient(f, ctx);
+    const clean = cleanIngredient(f);
+    setF(clean);
+    const local = checkIngredient(clean, ctx);
     if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
-    const r = g ? await send('PUT', '/' + g.id, f) : await send('POST', '', f);
+    const r = g ? await send('PUT', '/' + g.id, clean) : await send('POST', '', clean);
     if (!r.ok) {
       setState('');
       setServerErrors(r.data.errors ?? { aName: r.data.error || 'Something went wrong. Try again.' });
       return;
     }
     setState('saved');
-    saved(r.data.message, g ? undefined : { id: r.data.id, name: f.aName.trim(), unit: f.aUnit.trim() });
+    saved(r.data.message, g ? undefined : { id: r.data.id, name: clean.aName, unit: clean.aUnit });
   }
 
   // the unit list, filtered by what has been typed
@@ -567,8 +579,8 @@ export function IngredientModal({ data, editing, close, saved, reload, toast, na
                 <div className="combo">
                   <input className="fld" type="text" placeholder="Search a unit…" autoComplete="off" spellCheck={false} aria-label="Unit of measure"
                     {...bind('aUnit')} onFocus={() => setUnitOpen(true)}
-                    onChange={e => { set('aUnit', e.target.value); setUnitOpen(true); }}
-                    onBlur={() => { touch('aUnit'); setTimeout(() => setUnitOpen(false), 120); }}
+                    onChange={e => { set('aUnit', typed(e.target)); setUnitOpen(true); }}
+                    onBlur={() => { set('aUnit', cleanIngredient(f).aUnit); touch('aUnit'); setTimeout(() => setUnitOpen(false), 120); }}
                     onKeyDown={e => { if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); } }} />
                   <div className="clist" hidden={!unitOpen}>
                     {unitHits.length ? unitHits.map(([group, list]) => [
@@ -667,6 +679,12 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
     setF(p => ({ ...p, [id]: value }));
     setErrors(({ [id]: _, ...rest }) => rest);
   }
+  // a text box: cleaned as it is typed (no spaces at all in quantities) and trimmed when it is left
+  const box = (id: string) => ({
+    value: f[id],
+    onChange: (e: ChangeEvent<HTMLInputElement>) => set(id, typed(e.target, COMPACT.includes(id))),
+    onBlur: () => setF(p => ({ ...p, [id]: cleanIngredient(p)[id] })),
+  });
 
   // switch between receiving, wastage and a stock count
   function switchMode(m: Mode) {
@@ -680,16 +698,18 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
     : Math.max(0, round3(g.qty + (mode === 'in' ? v : -v)));
   const diff = round3(after - g.qty);
 
-  // check, then save through the API
+  // clean and check, then save through the API
   async function confirm() {
-    const local = mode === 'in' ? checkReceive(f) : mode === 'out' ? checkRemove(f, g.unit, g.batches) : checkCount(f, g.qty);
+    const clean = cleanIngredient(f);
+    setF(clean);
+    const local = mode === 'in' ? checkReceive(clean) : mode === 'out' ? checkRemove(clean, g.unit, g.batches) : checkCount(clean, g.qty);
     if (hasErrors(local)) {
       setErrors(local);
       return document.getElementById(Object.keys(local)[0])?.focus();
     }
     setBusy(true);
     const path = mode === 'in' ? 'receive' : mode === 'out' ? 'remove' : 'count';
-    const body = mode === 'count' ? { cntQty: f.cntQty, cntReason: f.cntReason } : f;
+    const body = mode === 'count' ? { cntQty: clean.cntQty, cntReason: clean.cntReason } : clean;
     const r = await send('POST', `/${g.id}/${path}`, body);
     setBusy(false);
     if (!r.ok) return setErrors(r.data.errors ?? { [mode === 'count' ? 'cntQty' : 'adjQty']: r.data.error || 'Something went wrong. Try again.' });
@@ -724,14 +744,14 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
 
         {mode !== 'count' ? (
           <Field id="adjQty" label={mode === 'in' ? 'Quantity received' : 'Quantity wasted'} error={errors.adjQty}>
-            <input className="fld num" id="adjQty" type="number" min="0" step="0.001" placeholder="0" value={f.adjQty} onChange={e => set('adjQty', e.target.value)} />
+            <input className="fld num" id="adjQty" type="number" min="0" step="0.001" placeholder="0" {...box('adjQty')} />
           </Field>
         ) : <>
           <div className="pkv" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
             <span style={{ color: 'var(--ink3)' }}>System quantity</span><b className="num">{fmtQty(g.qty)} {g.unit}</b>
           </div>
           <Field id="cntQty" label="Quantity counted" error={errors.cntQty}>
-            <input className="fld num" id="cntQty" type="number" min="0" step="0.001" placeholder="0" value={f.cntQty} onChange={e => set('cntQty', e.target.value)} />
+            <input className="fld num" id="cntQty" type="number" min="0" step="0.001" placeholder="0" {...box('cntQty')} />
           </Field>
         </>}
 
@@ -748,17 +768,17 @@ function StockModal({ g, close, saved }: { g: Ingredient; close: () => void; sav
               {removeReasons.map(r => <option key={r}>{r}</option>)}
             </select>
             <div className="oline" hidden={f.adjReason !== 'Others'}>
-              <span>Describe:</span><input id="adjOther" type="text" maxLength={255} aria-label="Describe the reason" value={f.adjOther} onChange={e => set('adjOther', e.target.value)} />
+              <span>Describe:</span><input id="adjOther" type="text" maxLength={255} aria-label="Describe the reason" {...box('adjOther')} />
             </div>
           </Field>
         )}
         {mode === 'count' ? (
           <Field id="cntReason" label="Reason" error={errors.cntReason}>
-            <input className="fld" id="cntReason" type="text" maxLength={255} placeholder="e.g. weekly stock take, found an extra bag" value={f.cntReason} onChange={e => set('cntReason', e.target.value)} />
+            <input className="fld" id="cntReason" type="text" maxLength={255} placeholder="e.g. weekly stock take, found an extra bag" {...box('cntReason')} />
           </Field>
         ) : (
           <div className="f"><label htmlFor="adjNote">Note <span style={{ fontWeight: 600, color: 'var(--ink3)' }}>(optional)</span></label>
-            <input className="fld" id="adjNote" type="text" maxLength={255} placeholder={mode === 'in' ? 'e.g. morning delivery, invoice #1042' : 'e.g. found at the back of the chiller'} value={f.adjNote} onChange={e => set('adjNote', e.target.value)} />
+            <input className="fld" id="adjNote" type="text" maxLength={255} placeholder={mode === 'in' ? 'e.g. morning delivery, invoice #1042' : 'e.g. found at the back of the chiller'} {...box('adjNote')} />
           </div>
         )}
 

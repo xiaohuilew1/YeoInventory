@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, MAX_QTY, type Person } from './db';
-import { readForm, hasErrors, Form } from '../shared/validate';
-import { checkIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
+import { readForm, hasErrors, Form, cleanText, noSpaces } from '../shared/validate';
+import { checkIngredient, cleanIngredient, checkReceive, checkRemove, checkCount, removalReason, fmtQty } from '../shared/ingredients';
 import { listRoutes, listItems, type ListOptions } from './common';
 import { auditRoute } from './audit';
 import { receiveBatch, takeStock, countStock, allBatches } from './stock';
@@ -57,15 +57,16 @@ async function formContext(companyId: string, editing?: { id: string; unit: stri
   };
 }
 
-// the Ingredient columns a form fills in (quantities keep 3 decimals, money 2; a supplier is always chosen)
+// the Ingredient columns a form fills in (quantities keep 3 decimals, money 2; a supplier is always chosen).
+// The form arrives cleaned (see cleanIngredient): text with one space between words, numbers without spaces.
 const columnsOf = (f: Form) => ({
-  Ingredient_Name: f.aName.trim(),
-  Category: f.aCat.trim(),
-  Unit: f.aUnit.trim(),
-  Minimum_Stock_Level: r3(Number(f.aMin)),
-  Unit_Price: r2(Number(f.aCost)),
-  Storage_Location: f.aLoc.trim(),
-  Supplier_ID: f.aSup.trim(),
+  Ingredient_Name: cleanText(f.aName),
+  Category: cleanText(f.aCat),
+  Unit: cleanText(f.aUnit),
+  Minimum_Stock_Level: r3(Number(noSpaces(f.aMin))),
+  Unit_Price: r2(Number(noSpaces(f.aCost))),
+  Storage_Location: cleanText(f.aLoc),
+  Supplier_ID: cleanText(f.aSup),
 });
 
 // ---------- the register ----------
@@ -119,7 +120,7 @@ router.get('/', async (req, res) => {
 // register an ingredient; a quantity above 0 comes in as its first batch
 router.post('/', manage, async (req, res) => {
   const user: Person = res.locals.user;
-  const f = readForm(req.body);
+  const f = cleanIngredient(readForm(req.body));
   const errors = checkIngredient(f, await formContext(user.company_id));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
@@ -145,7 +146,7 @@ router.put('/:id', manage, async (req, res) => {
   const user: Person = res.locals.user;
   const old = await findIngredient(user.company_id, req.params.id);
   if (!old) return res.status(404).json({ error: 'That ingredient no longer exists.' });
-  const f = readForm(req.body);
+  const f = cleanIngredient(readForm(req.body));
   const errors = checkIngredient(f, await formContext(user.company_id, { id: old.Ingredient_ID, unit: old.Unit }));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
@@ -215,7 +216,7 @@ router.post('/:id/receive', async (req, res) => {
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   if (g.Status === 'Archived') return res.status(400).json({ error: `${g.Ingredient_Name} is archived · restore it first` });
-  const f = readForm(req.body);
+  const f = cleanIngredient(readForm(req.body));
   const errors = checkReceive(f);
   // the stock after the delivery must still fit Ingredient.Quantity (up to 9,999,999.999)
   if (!errors.adjQty && r3(Number(g.Quantity) + Number(f.adjQty)) > MAX_QTY) errors.adjQty = `Stock can’t go above 9,999,999.999 ${g.Unit}`;
@@ -229,7 +230,7 @@ router.post('/:id/remove', async (req, res) => {
   const user: Person = res.locals.user;
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
-  const f = readForm(req.body);
+  const f = cleanIngredient(readForm(req.body));
 
   const result = await transaction(async conn => {
     // lock the batches so two people can't remove the same stock at once
@@ -251,7 +252,7 @@ router.post('/:id/count', async (req, res) => {
   const g = await findIngredient(user.company_id, req.params.id);
   if (!g) return res.status(404).json({ error: 'That ingredient no longer exists.' });
   if (g.Status === 'Archived') return res.status(400).json({ error: `${g.Ingredient_Name} is archived · restore it first` });
-  const f = readForm(req.body);
+  const f = cleanIngredient(readForm(req.body));
   const result = await transaction(async conn => {
     const [[now]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ? FOR UPDATE', [g.Ingredient_ID]);
     const errors = checkCount(f, Number(now.Quantity));

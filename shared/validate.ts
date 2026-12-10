@@ -2,12 +2,23 @@
 // (instant feedback) and the API (the final say). Each returns { fieldId: 'message' } for every wrong field.
 // The column rules come from the table schemas (schemas.ts); messages are copied from design/login.html.
 import { countryOf } from './countries';
-import { Business_Owner, fieldErrors, emailPattern, phonePattern, PHONE_MESSAGE, MIN_TEXT } from './schemas';
+import { Business_Owner, fieldErrors, emailPattern, phonePattern, PHONE_MESSAGE, MIN_TEXT, cleanText, noSpaces } from './schemas';
 import { BUSINESS_TYPES } from './codes';
 
 export type Form = Record<string, string>;
 export type Errors = Record<string, string>;
 export { emailPattern };
+export { cleanText, noSpaces, sameName } from './schemas';
+
+// a form as it is checked and saved: its text fields cleaned (trimmed, one space between words) and its
+// no-space fields (email, phone, lead time, numbers) without any space. The browser cleans before it checks
+// and sends; the API cleans again, so a direct API call can't get around it. Passwords and PINs are never listed.
+export function cleanForm(f: Form, text: string[], compact: string[] = []): Form {
+  const out = { ...f };
+  for (const k of text) if (typeof out[k] === 'string') out[k] = cleanText(out[k]);
+  for (const k of compact) if (typeof out[k] === 'string') out[k] = noSpaces(out[k]);
+  return out;
+}
 
 // turn a request body into plain text fields: numbers become their text (10 → "10"),
 // anything else that isn't text (true, lists, objects) counts as empty

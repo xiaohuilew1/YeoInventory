@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, recordId, Person } from './db';
-import { Form, readForm, hasErrors } from '../shared/validate';
-import { checkDish, completeLines, RecipeLine } from '../shared/menu';
+import { Form, readForm, hasErrors, cleanText, noSpaces } from '../shared/validate';
+import { checkDish, cleanDish, completeLines, RecipeLine } from '../shared/menu';
 import { MAX_RECIPE_LINES } from '../shared/codes';
 import { listRoutes, listItems, type ListOptions } from './common';
 import { auditRoute } from './audit';
@@ -28,7 +28,7 @@ async function findDish(companyId: string, id: unknown) {
 // read the recipe from the request: a list of { ingredientId, qty, unit } (one more than allowed is kept, so the check can say so)
 function readRecipe(body: any): RecipeLine[] {
   const list = Array.isArray(body.recipe) ? body.recipe.slice(0, MAX_RECIPE_LINES + 1) : [];
-  return list.map((l: any) => ({ ingredientId: typeof l?.ingredientId === 'string' ? l.ingredientId : '', qty: String(l?.qty ?? ''), unit: String(l?.unit ?? '') }));
+  return list.map((l: any) => ({ ingredientId: typeof l?.ingredientId === 'string' ? l.ingredientId : '', qty: noSpaces(l?.qty), unit: String(l?.unit ?? '') }));
 }
 
 // the lists the dish check needs: other names, the menu categories, and the active ingredients (the only ones a recipe can use)
@@ -39,11 +39,11 @@ async function dishContext(companyId: string, editingId: string) {
   return { names: names.map(r => r.n), categories: (await listItems(CATEGORIES, companyId)).map(c => c.name), ingredients };
 }
 
-// the Menu_Item columns the form fills in (Availability_Status is the system's)
+// the Menu_Item columns the form fills in (Availability_Status is the system's); the form arrives cleaned (cleanDish)
 const columnsOf = (f: Form) => ({
-  Item_Name: f.eName.trim(),
-  Category: f.eCat.trim(),
-  Selling_Price: r2(Number(f.ePrice)),
+  Item_Name: cleanText(f.eName),
+  Category: cleanText(f.eCat),
+  Selling_Price: r2(Number(noSpaces(f.ePrice))),
 });
 
 // save a recipe: add, change or remove only the lines that differ, each with its audit line
@@ -104,7 +104,7 @@ router.get('/', async (req, res) => {
 // add a menu item (with a recipe or without one; without one it stays Unavailable)
 router.post('/', manage, async (req, res) => {
   const user: Person = res.locals.user;
-  const f = readForm(req.body), recipe = readRecipe(req.body);
+  const f = cleanDish(readForm(req.body)), recipe = readRecipe(req.body);
   const errors = checkDish(f, recipe, await dishContext(user.company_id, ''));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
@@ -124,7 +124,7 @@ router.put('/:id', manage, async (req, res) => {
   const user: Person = res.locals.user;
   const old = await findDish(user.company_id, req.params.id);
   if (!old) return res.status(404).json({ error: 'That dish no longer exists.' });
-  const f = readForm(req.body), recipe = readRecipe(req.body);
+  const f = cleanDish(readForm(req.body)), recipe = readRecipe(req.body);
   const errors = checkDish(f, recipe, await dishContext(user.company_id, old.Menu_Item_ID));
   if (hasErrors(errors)) return res.status(400).json({ errors });
 
