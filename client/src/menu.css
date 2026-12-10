@@ -240,7 +240,7 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .combo{position:relative;min-width:0}
 .clist{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:6;background:#fff;border:1px solid var(--stroke);border-radius:12px;box-shadow:var(--shadow2);max-height:168px;overflow:auto;padding:4px}
 .clist button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
-.clist button:hover{background:var(--chip)}
+.clist button:hover,.clist button.on{background:var(--chip)}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
 .clist .ghd{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);padding:7px 10px 3px}
 /* the last line of an ingredient list: add the typed name as a new ingredient (stays in view while the list scrolls) */

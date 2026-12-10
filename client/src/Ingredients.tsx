@@ -3,13 +3,15 @@
 // Everyone does the daily work; the business owner and administrators also manage the register.
 // Markup, CSS and copy follow design/ingredients.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
-import type { ChangeEvent, ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent as KeyEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent as KeyEvent, ReactNode } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
   ListModal, AuditTimeline, Category, Layer, layerOpen, Toast, typed, useLeave, useLimit, changed, type Guard,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
+import { sameName } from '../../shared/schemas';
+import { Combo } from './Combo';
 import {
   unitGroups, removeReasons, fmtQty, round3, todayIso, daysUntil, expiryStatus,
   checkIngredient, checkReceive, checkRemove, checkCount, cleanIngredient,
@@ -18,6 +20,10 @@ import {
 // the fields of the ingredient forms that take no spaces at all (numbers and dates); every other text box keeps
 // one space between words (cleanIngredient decides what is saved)
 const COMPACT = ['aQty', 'aExp', 'aMin', 'aCost', 'adjQty', 'adjExp', 'cntQty'];
+// the units as entries of the Unit of measure search list, under their headings (Weight, Volume, Count & packaging)
+const UNIT_OPTIONS = unitGroups.flatMap(([group, list]) => list.map(label => ({ label, group })));
+// an underlined link in a field's hint or in an empty search list
+const LINK: CSSProperties = { color: 'var(--ink)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: 3 };
 import { COUNT_CORRECTION, type MovementType } from '../../shared/codes';
 
 // ids follow the data dictionary: I0001 (ingredient), B000001 (batch), S001 (supplier). A batch is shown by its number
@@ -496,12 +502,11 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
   const [start] = useState<Form>(() => ({
     aName: g?.name ?? name, aCat: g?.category ?? only(data.categories), aUnit: g?.unit ?? '',
     aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
-    aSup: g?.supplierId ?? '', aLoc: g?.location ?? only(data.locations),
+    aSup: g?.supplier ?? '', aLoc: g?.location ?? only(data.locations),
   }));
   const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>(g ? allTouched() : {});
   const [serverErrors, setServerErrors] = useState<Form>({});
-  const [unitOpen, setUnitOpen] = useState(false);
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
 
   // check the form against the rest of the inventory (the same check runs again on the server).
@@ -515,7 +520,9 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
     unitLocked: !!g?.unitLocked,
     unit: g?.unit,
   };
-  const errors: Form = { ...checkIngredient(f, ctx), ...serverErrors };
+  // the Supplier box shows the supplier's name; the form checks and saves its id (names are unique in a company)
+  const withId = (x: Form): Form => ({ ...x, aSup: data.suppliers.find(s => sameName(s.name, x.aSup))?.id ?? '' });
+  const errors: Form = { ...checkIngredient(withId(f), ctx), ...serverErrors };
   // a field shows its error once it has been left (blur) or the form was submitted, and never while saving
   const err = (id: string) => (!state && touched[id] ? errors[id] : '');
 
@@ -547,10 +554,10 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
     setTouched(allTouched());
     const clean = cleanIngredient(f);
     setF(clean);
-    const local = checkIngredient(clean, ctx);
+    const local = checkIngredient(withId(clean), ctx);
     if (hasErrors(local)) return document.getElementById(Object.keys(local)[0])?.focus();
     setState('saving');
-    const r = g ? await send('PUT', '/' + g.id, clean) : await send('POST', '', clean);
+    const r = g ? await send('PUT', '/' + g.id, withId(clean)) : await send('POST', '', withId(clean));
     if (!r.ok) {
       setState('');
       setServerErrors(r.data.errors ?? { aName: r.data.error || 'Something went wrong. Try again.' });
@@ -560,16 +567,19 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
     saved(r.data.message, g ? undefined : { id: r.data.id, name: clean.aName, unit: clean.aUnit });
   }
 
-  // the unit list, filtered by what has been typed
-  const q = f.aUnit.trim().toLowerCase();
-  const unitHits = unitGroups.map(([group, list]) => [group, list.filter(u => u.toLowerCase().includes(q))] as const).filter(([, list]) => list.length);
   // under an empty Category / Storage location: "Add a category first" (the field's red error once it shows), then
   // the underlined "Manage categories" link on its own row
   const listHint = (n: 'cats' | 'locs', id: string, first: string, link: string) => (<>
     {!err(id) && <p className="micro">{first}</p>}
-    <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: 3 }}
-      onClick={e => { e.preventDefault(); lists.open(n); }}>{link}</a></p>
+    <p className="micro"><a href="#" style={LINK} onClick={e => { e.preventDefault(); lists.open(n); }}>{link}</a></p>
   </>);
+  // the one row of an empty search list: what is missing, and the link to add it (pressing it keeps the box focused)
+  const emptyRow = (text: string, link: ReactNode) => <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>{text}{link}</span>;
+  const listLink = (n: 'cats' | 'locs', text: string) => (
+    <a href="#" style={LINK} onMouseDown={e => e.preventDefault()} onClick={e => { e.preventDefault(); lists.open(n); }}>{text}</a>
+  );
+  // a search box of this form: its value, cleaned as typed, and its error once it was left or an entry picked
+  const combo = (id: string) => ({ id, value: f[id], set: (v: string) => set(id, v), touch: () => touch(id) });
 
   return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
@@ -585,31 +595,15 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
           <div className="frow">
             <Field id="aCat" label="Category" error={err('aCat')}
               after={!data.categories.length && listHint('cats', 'aCat', 'Add a category first', 'Manage categories')}>
-              <select className="fld" {...bind('aCat')} disabled={!data.categories.length}>
-                <option value="" disabled hidden>{data.categories.length ? 'Select a category' : 'No categories yet'}</option>
-                {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-              </select>
+              <Combo {...combo('aCat')} options={data.categories.map(c => ({ label: c.name }))} placeholder="Search a category…" label="Category"
+                none="No category found" empty={emptyRow('No categories yet', listLink('cats', 'Manage categories'))} />
             </Field>
             <Field id="aUnit" label="Unit of measure" error={err('aUnit')}>
               {g?.unitLocked ? <>
                 <input className="fld" id="aUnit" type="text" value={f.aUnit} disabled aria-label="Unit of measure" />
                 <p className="micro">The unit can’t change once the ingredient is used.</p>
               </> : (
-                <div className="combo">
-                  <input className="fld" type="text" placeholder="Search a unit…" autoComplete="off" spellCheck={false} aria-label="Unit of measure"
-                    {...bind('aUnit')} onFocus={() => setUnitOpen(true)}
-                    onChange={e => { set('aUnit', typed(e.target)); setUnitOpen(true); }}
-                    onBlur={() => { set('aUnit', cleanIngredient(f).aUnit); touch('aUnit'); setTimeout(() => setUnitOpen(false), 120); }}
-                    onKeyDown={e => { if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); } }} />
-                  <div className="clist" hidden={!unitOpen}>
-                    {unitHits.length ? unitHits.map(([group, list]) => [
-                      <div key={group} className="ghd">{group}</div>,
-                      ...list.map(u => (
-                        <button key={u} type="button" onMouseDown={e => { e.preventDefault(); set('aUnit', u); touch('aUnit'); setUnitOpen(false); }}>{u}</button>
-                      )),
-                    ]) : <div className="none">No unit found</div>}
-                  </div>
-                </div>
+                <Combo {...combo('aUnit')} options={UNIT_OPTIONS} placeholder="Search a unit…" label="Unit of measure" none="No unit found" empty="No unit found" />
               )}
             </Field>
           </div>
@@ -633,15 +627,13 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
           </div>
           <div className="frow">
             <Field id="aSup" label="Supplier" error={err('aSup')}>
-              {data.suppliers.length ? (
-                <select className="fld" {...bind('aSup')}>
-                  <option value="" disabled hidden>Select a supplier</option>
-                  {data.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              ) : (
+              <Combo {...combo('aSup')} options={data.suppliers.map(s => ({ label: s.name }))} placeholder="Search a supplier…" label="Supplier"
+                none="No supplier found" empty={emptyRow('No suppliers yet', keepPage
+                  ? <a href="/suppliers" target="_blank" rel="noopener" style={LINK} onMouseDown={e => e.preventDefault()}>Add one under Suppliers</a>
+                  : <a href="/suppliers" style={LINK} onMouseDown={e => e.preventDefault()} onClick={e => { e.preventDefault(); go('/suppliers'); }}>Add one under Suppliers</a>)} />
+              {!data.suppliers.length && (
                 // every ingredient needs a supplier, so the first supplier has to be added before the first ingredient
                 <>
-                  <select className="fld" id="aSup" disabled><option>No suppliers yet</option></select>
                   {keepPage
                     ? <p className="micro">Every ingredient needs a supplier · <a href="/suppliers" target="_blank" rel="noopener" style={{ color: 'var(--ink)', fontWeight: 600 }}>add a supplier first</a> in a new tab, then come back here</p>
                     : <p className="micro">Every ingredient needs a supplier · <a href="/suppliers" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); go('/suppliers'); }}>add a supplier first</a></p>}
@@ -650,10 +642,8 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
             </Field>
             <Field id="aLoc" label="Storage location" error={err('aLoc')}
               after={!data.locations.length && listHint('locs', 'aLoc', 'Add a storage location first', 'Manage locations')}>
-              <select className="fld" {...bind('aLoc')} disabled={!data.locations.length}>
-                <option value="" disabled hidden>{data.locations.length ? 'Select a location' : 'No locations yet'}</option>
-                {data.locations.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-              </select>
+              <Combo {...combo('aLoc')} options={data.locations.map(c => ({ label: c.name }))} placeholder="Search a location…" label="Storage location"
+                none="No location found" empty={emptyRow('No locations yet', listLink('locs', 'Manage locations'))} />
             </Field>
           </div>
           <div className="mfoot">

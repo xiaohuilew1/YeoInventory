@@ -86,9 +86,9 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
 
   // category and storage location: one of the company's own (added under Manage categories / locations)
   if (!ctx.categories.length) e.aCat = 'Add a category first';
-  else if (!ctx.categories.includes(get(f, 'aCat'))) e.aCat = 'Choose a category';
+  else if (!ctx.categories.includes(get(f, 'aCat'))) e.aCat = 'Choose a category from the list';
   if (!ctx.locations.length) e.aLoc = 'Add a storage location first';
-  else if (!ctx.locations.includes(get(f, 'aLoc'))) e.aLoc = 'Choose a storage location';
+  else if (!ctx.locations.includes(get(f, 'aLoc'))) e.aLoc = 'Choose a storage location from the list';
 
   // unit: one from the list, and fixed once the ingredient is used (batches, recipes or purchase orders)
   if (ctx.unitLocked && get(f, 'aUnit') !== ctx.unit) e.aUnit = 'The unit can’t change once the ingredient is used';
@@ -103,7 +103,7 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
 
   // supplier: always required (Ingredient.Supplier_ID is NOT NULL), and one of this company's active suppliers
   if (!ctx.supplierIds.length) e.aSup = 'Add a supplier first · every ingredient needs one';
-  else if (!ctx.supplierIds.includes(get(f, 'aSup'))) e.aSup = 'Choose a supplier';
+  else if (!ctx.supplierIds.includes(get(f, 'aSup'))) e.aSup = 'Choose a supplier from the list';
 
   // in the order of the form, so the first wrong field gets the focus
   const order = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', 'aSup', 'aLoc'];

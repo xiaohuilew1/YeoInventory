@@ -313,7 +313,7 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 @media (prefers-color-scheme: dark){html:not([data-theme="light"]) .clist{background:#24252c}}
 html[data-theme="dark"] .clist{background:#24252c}
 .clist button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:7px 10px;border-radius:8px;font-size:13px;color:var(--ink);cursor:pointer;font-family:inherit}
-.clist button:hover{background:var(--chip)}
+.clist button:hover,.clist button.on{background:var(--chip)}
 .clist .ghd{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);padding:7px 10px 3px}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
 .crow{display:flex;align-items:center;gap:10px;margin-bottom:9px}
