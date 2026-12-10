@@ -615,7 +615,7 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
           {!g && (
             <div className="frow">
               <Field id="aQty" label="Quantity" error={err('aQty')}>
-                <input className="fld" type="number" min="0" step="0.001" placeholder="0" {...bind('aQty')} />
+                <input className="fld" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...bind('aQty')} />
               </Field>
               <Field id="aExp" label="Batch expiry date (optional)" error={err('aExp')}>
                 <input className="fld" type="date" min={todayIso()} {...bind('aExp')} />
@@ -624,10 +624,10 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
           )}
           <div className="frow">
             <Field id="aMin" label="Minimum stock level" error={err('aMin')}>
-              <input className="fld" type="number" min="0" step="0.001" placeholder="0" {...bind('aMin')} />
+              <input className="fld" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...bind('aMin')} />
             </Field>
-            <Field id="aCost" label="Unit price (RM)" error={err('aCost')}>
-              <input className="fld" type="number" min="0" step="0.01" placeholder="0.00" {...bind('aCost')} />
+            <Field id="aCost" label="Unit cost (RM)" error={err('aCost')}>
+              <input className="fld" type="text" inputMode="decimal" autoComplete="off" placeholder="0.00" {...bind('aCost')} />
             </Field>
           </div>
           <div className="frow">

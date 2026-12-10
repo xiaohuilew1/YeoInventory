@@ -210,6 +210,9 @@ const googleId = z.string().max(255).nullable();
 
 // quantities are DECIMAL(10,3): up to 9,999,999.999 with at most 3 decimal places
 const QTY_PLACES = 'Use up to 3 decimal places';
+// a stock quantity that may be 0, and a minimum stock level (above 0)
+export const QTY_RANGE = 'Quantity must be between 0 and 9,999,999.999';
+const MIN_LEVEL_RANGE = 'Minimum stock level must be between 0.001 and 9,999,999.999';
 // a quantity of stock that must be above zero: 0.001 to 9,999,999.999
 const stockQuantity = (label: string) => decimal({
   required: `${label} is required`, numeric: 'Enter the quantity in numbers only', above0: 'Quantity must be above 0',
@@ -336,13 +339,15 @@ export const Ingredient = z.object({
   }),
   Category: text({ required: 'Choose a category', max: [50, 'Choose a category'] }),
   Unit: oneOf(UNITS, 'Choose a unit from the list'),
-  Quantity: decimal({ required: 'Initial quantity is required', numeric: 'Enter the quantity in numbers only', min: 0, max: MAX_QTY, range: 'Quantity must be between 0 and 9,999,999.999', places: 3, placesMsg: QTY_PLACES }),
+  // anything typed that is not a number gets the range message (the boxes are text boxes, so letters reach the check)
+  Quantity: decimal({ required: 'Initial quantity is required', numeric: QTY_RANGE, min: 0, max: MAX_QTY, range: QTY_RANGE, places: 3, placesMsg: QTY_PLACES }),
   Minimum_Stock_Level: decimal({
-    required: 'Minimum level is required', numeric: 'Enter the minimum level in numbers only', above0: 'Minimum level must be above 0',
-    min: 0.001, max: MAX_QTY, range: 'Minimum level must be between 0.001 and 9,999,999.999', places: 3, placesMsg: QTY_PLACES,
+    required: 'Minimum level is required', numeric: MIN_LEVEL_RANGE, above0: MIN_LEVEL_RANGE,
+    min: 0.001, max: MAX_QTY, range: MIN_LEVEL_RANGE, places: 3, placesMsg: QTY_PLACES,
   }),
+  // blank, letters, 0 or below: one message
   Unit_Price: unitPrice({
-    required: 'Unit cost is required', numeric: 'Enter the cost in numbers only', above0: 'Unit cost must be above RM 0',
+    required: 'Unit cost must be above RM 0', numeric: 'Unit cost must be above RM 0', above0: 'Unit cost must be above RM 0',
     range: 'Unit cost must be between RM 0.01 and RM 99,999.99',
   }),
   Storage_Location: text({ required: 'Choose a storage location', max: [50, 'Choose a storage location'] }),
