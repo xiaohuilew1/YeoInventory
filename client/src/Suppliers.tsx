@@ -293,7 +293,8 @@ function Purchasing({ me }: { me: User }) {
                           <td><StatusBadge s={p.status} />
                             {p.status === 'Approved' && p.lines.some(isReceived) && <div className="supcode">{p.lines.filter(isReceived).length} of {p.lines.length} items received</div>}</td>
                           {/* always PDF, then the next step (Submit / Send again / Review / Receive), Edit, and Cancel last, each
-                              in its own slot so the buttons line up from row to row; a button the role can't use is left out */}
+                              in its own slot so the buttons line up from row to row; a button the role can't use is left out, and so
+                              is Cancel once anything on the PO is received (the rest is received instead, 0 for what did not come) */}
                           <td><div className="acts poacts" onClick={e => e.stopPropagation()}>
                             <button className="btn btn-ghost" onClick={() => openModal('pdf', p.id)}>PDF</button>
                             {(p.status === 'Draft' || p.status === 'Rejected') && !data.isOwner
@@ -306,7 +307,7 @@ function Purchasing({ me }: { me: User }) {
                             {(p.status === 'Draft' || p.status === 'Rejected') && !data.isOwner
                               ? <button className="ibtn" aria-label={'Edit ' + p.code} title="Edit" onClick={() => openModal('po', p.id)}><Icon d={P.pencil} size={13} /></button>
                               : <span />}
-                            {p.status !== 'Received' && p.status !== 'Cancelled'
+                            {p.status !== 'Received' && p.status !== 'Cancelled' && !p.lines.some(isReceived)
                               ? <button className="ibtn del" aria-label={'Cancel ' + p.code} title="Cancel" onClick={() => openModal('cancel', p.id)}><Icon d={P.x} size={13} w={1.6} /></button>
                               : <span />}
                           </div></td>

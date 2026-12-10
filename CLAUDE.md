@@ -68,7 +68,7 @@ below describe the app as built.
 - Audit trail per module: who did Add / Edit / Delete, with old and new values, newest first.
 - Purchase order flow: low stock → automatic draft (one per supplier), or a draft made by
   hand → submitted → business owner approves or rejects (reason required) → Approved →
-  Received (quantity and expiry per line). Cancel with a reason any time before Received.
+  Received (quantity and expiry per line). Cancel with a reason any time before anything on the PO is received.
   PDF view of each PO.
 - Reports: the system files weekly, monthly and yearly reports at 12:00 AM after each period
   ends; the business owner also generates date range reports and adds remarks. Each report has

@@ -1,6 +1,6 @@
 // Suppliers and purchase orders. A purchase order moves Draft → Awaiting Approval → Approved → Received;
 // the business owner may reject one (Rejected, with a reason; it can be edited and sent again) and anyone running
-// purchasing may cancel one with a reason any time before it is received (Cancelled).
+// purchasing may cancel one with a reason any time before anything on it is received (Cancelled).
 // Drafts are made by the system when ingredients run low (server/drafts.ts) or by an administrator, who alone edits
 // and submits them; the business owner reviews them.
 import { Router } from 'express';
@@ -297,12 +297,16 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
   return { ok: true, code: po.PO_No, lines: added, message: 'Stock updated' };
 }));
 
-// cancel a purchase order with a reason, any time before it is received (→ Cancelled)
+// cancel a purchase order with a reason, any time before anything on it is received (→ Cancelled). Once a line is
+// received (from its ingredient's page) the PO can't be cancelled: the rest is received instead, 0 for what did not come.
 router.post('/po/:id/cancel', (req, res) => {
   const reason = typeof req.body.reason === 'string' ? cleanText(req.body.reason) : '';
   const error = poReasonError('Cancelled', reason);
   if (error) return res.status(400).json({ errors: { cancelReason: error } });
   return step(req, res, ['Draft', 'Awaiting Approval', 'Approved', 'Rejected'], async (conn, po) => {
+    if (!(await poLines(conn, po.PO_ID)).every(isWaiting)) {
+      return `${po.PO_No} is partly received, so it can’t be cancelled · receive the rest instead (0 for an item that did not come)`;
+    }
     const e = await updatePo(conn, res.locals.user, po, { Status: 'Cancelled', Reason: reason });
     return e || { ok: true, code: po.PO_No, message: `${po.PO_No} cancelled` };
   });
