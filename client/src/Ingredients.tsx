@@ -228,7 +228,7 @@ export default function Ingredients({ me }: { me: User }) {
           <span className="ic"><Icon d={P.box} size={15} w={1.2} /></span>
           <div>
             <button className="nmbtn" type="button" onClick={e => { e.stopPropagation(); openPanel(g); }}>{g.name}</button>
-            <div className="sku">{g.id} · {g.category}</div>
+            <div className="sku">{g.category}</div>
           </div>
           {s !== 'in' && !g.archived && <span className={'badge ' + ST[s][1]}><i></i>{ST[s][0]}</span>}
           <svg className="chev" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d={P.chev} style={stroke(1.6)} /></svg>
@@ -573,7 +573,7 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
   return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mAddT">
       <div className="mh">
-        <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">{g ? `${g.id} · stock changes go through Update stock` : 'A quantity above 0 comes in as the first batch.'}</div></div>
+        <div><h2 id="mAddT">{g ? 'Edit ingredient' : 'Add ingredient'}</h2><div className="ms">{g ? 'Stock changes go through Update stock' : 'A quantity above 0 comes in as the first batch.'}</div></div>
         <CloseButton close={leave} />
       </div>
       <div className="mb">
@@ -842,7 +842,7 @@ function DetailPanel({ g, open, close, edit, adjust, boss }:
       <div className="sohead">
         <div style={{ minWidth: 0 }}>
           <h2 id="soName">{g.name}</h2>
-          <div className="sosub"><span>{g.category}</span><span className="greycode">{g.id}</span>
+          <div className="sosub"><span>{g.category}</span>
             {g.archived ? <span className="badge out"><i></i>Archived</span> : <span className={'badge ' + ST[s][1]}><i></i>{ST[s][0]}</span>}</div>
         </div>
         <button className="x" aria-label="Close" onClick={close}><Icon d={P.x} size={13} w={1.6} /></button>
