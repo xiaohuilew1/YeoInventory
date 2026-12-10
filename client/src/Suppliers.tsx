@@ -12,7 +12,7 @@ import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poRe
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
-import { isRealDate } from '../../shared/schemas';
+import { isRealDate, plainNumber } from '../../shared/schemas';
 import { DatePicker, tomorrow } from './DatePicker';
 
 // ids follow the data dictionary: S0001 (supplier), I0001 (ingredient), PO000001 (purchase order, numbered PO######)
@@ -50,6 +50,9 @@ const StatusBadge = ({ s }: { s: PoStatus }) => <span className={'stbadge ' + BA
 const poSummary = (p: Po) => !p.lines.length ? 'No items'
   : `${p.lines[0].name} · ${fmtQty(p.lines[0].qty)} ${p.lines[0].unit}` + (p.lines.length > 1 ? ` +${p.lines.length - 1} more` : '');
 
+// a line counts as received once something was received on it (each ingredient's line is received once)
+const isReceived = (l: PoLine) => l.received > 0;
+
 // a date some days from today, as YYYY-MM-DD (local time)
 function plusDays(days: number) {
   const d = new Date();
@@ -83,6 +86,12 @@ export default function Suppliers({ me }: { me: User }) {
     if (r.ok) setData(r.data);
   }
   useEffect(() => { load(); }, []);
+  // another window may have received or changed a purchase order: load again when this tab is shown again
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, []);
 
   // open the purchase order a notification links to, once the page has its data
   useEffect(() => {
@@ -271,7 +280,8 @@ export default function Suppliers({ me }: { me: User }) {
                           <td style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{fmtDate(p.createdAt)}
                             {p.expected && !['Received', 'Cancelled'].includes(p.status) && <div className="supcode" style={isLate ? { color: 'var(--red)', fontWeight: 600 } : undefined}>expected {fmtDate(p.expected)}{isLate ? ' · late' : ''}</div>}</td>
                           <td className="num" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{rm(p.total)}</td>
-                          <td><StatusBadge s={p.status} /></td>
+                          <td><StatusBadge s={p.status} />
+                            {p.status === 'Approved' && p.lines.some(isReceived) && <div className="supcode">{p.lines.filter(isReceived).length} of {p.lines.length} items received</div>}</td>
                           {/* always PDF, then the next step (Submit / Send again / Review / Receive), Edit, and Cancel last, each
                               in its own slot so the buttons line up from row to row; a button the role can't use is left out */}
                           <td><div className="acts poacts" onClick={e => e.stopPropagation()}>
@@ -297,7 +307,7 @@ export default function Suppliers({ me }: { me: User }) {
                               <div key={l.ingredientId}>
                                 <div className="lineit">
                                   <span className="n">{l.name}</span>
-                                  <span className="q num">{fmtQty(l.qty)} {l.unit} ordered{p.status === 'Received' ? ` · ${fmtQty(l.received)} received` : ''} · {rm(l.price)}/{l.unit}</span>
+                                  <span className="q num">{fmtQty(l.qty)} {l.unit} ordered{p.status === 'Received' || isReceived(l) ? ` · ${fmtQty(l.received)} ${l.unit} received` : ''} · {rm(l.price)}/{l.unit}</span>
                                   <span className="p num">{rm(l.qty * l.price)}</span>
                                 </div>
                                 {(p.status === 'Draft' || p.status === 'Rejected') && l.working && <div className="working">Suggested now · {l.working}</div>}
@@ -693,11 +703,14 @@ function PdfModal({ po, data, close, toast, done }:
   );
 }
 
-// ---------- record the goods received: per line the quantity that arrived and its expiry date ----------
+// ---------- record the goods received: per waiting line the quantity that arrived and its expiry date ----------
 
 function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (title: string, body: string) => void }) {
+  // a line already received (from its ingredient's Update stock) is locked; the others start at the quantity ordered,
+  // and receiving them finishes the purchase order
+  const open = po.lines.filter(l => !isReceived(l));
   const [got, setGot] = useState<Record<string, { qty: string; expiry: string }>>(
-    Object.fromEntries(po.lines.map(l => [l.ingredientId, { qty: String(l.qty), expiry: '' }])));
+    Object.fromEntries(open.map(l => [l.ingredientId, { qty: String(l.qty), expiry: '' }])));
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
 
@@ -706,19 +719,23 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
     setErrors(({ ['qty' + id]: _, ['exp' + id]: __, rcvAll: ___, ...rest }) => rest);
   }
 
-  // check every line (0 up to what was ordered; an expiry date, when given, after today), then receive into stock
+  // check every waiting line (0 up to what was ordered; an expiry date, when given, after today), then receive into stock
   async function confirm() {
     const local: Form = {};
-    for (const l of po.lines) {
+    for (const l of open) {
       const { qty, expiry } = got[l.ingredientId];
       const v = Number(qty);
-      if (qty.trim() === '' || isNaN(v)) local['qty' + l.ingredientId] = 'Enter the quantity received (0 if none came)';
+      if (qty.trim() === '') local['qty' + l.ingredientId] = 'Enter the quantity received (0 if none came)';
+      else if (!plainNumber(qty)) local['qty' + l.ingredientId] = 'Enter the quantity in numbers only';
       else if (v < 0) local['qty' + l.ingredientId] = 'Quantity can’t be negative';
       else if (v > l.qty + 1e-9) local['qty' + l.ingredientId] = `Can’t be more than the ${fmtQty(l.qty)} ${l.unit} ordered`;
       const e = v > 0 ? expiryError(expiry) : '';
       if (e) local['exp' + l.ingredientId] = e;
     }
-    if (!hasErrors(local) && po.lines.every(l => !(Number(got[l.ingredientId].qty) > 0))) local.rcvAll = 'Enter the quantity received for at least one line';
+    // a purchase order that nothing was received on yet needs at least one quantity
+    if (!hasErrors(local) && open.length === po.lines.length && open.every(l => !(Number(got[l.ingredientId].qty) > 0))) {
+      local.rcvAll = 'Enter the quantity received for at least one line';
+    }
     setErrors(local);
     if (hasErrors(local)) return;
     setBusy(true);
@@ -735,16 +752,23 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mRecvT" style={{ width: 'min(600px,100%)' }}>
       <div className="mh">
-        <div><h2 id="mRecvT">Record goods received</h2><div className="ms">{po.code} · {po.supplier} · one delivery</div></div>
+        <div><h2 id="mRecvT">Record goods received</h2><div className="ms">{po.code} · {po.supplier} · one receipt per line</div></div>
         <CloseButton close={close} />
       </div>
       <div className="mb">
         <p className="micro" style={{ margin: '0 0 14px' }}>Each line that arrived goes into stock as a new batch, and its unit price becomes the ingredient’s price. Leave the expiry date empty when it doesn’t expire.</p>
-        {po.lines.map(l => (
+        {po.lines.map(l => isReceived(l) ? (
+          <div key={l.ingredientId} className="frow" style={{ alignItems: 'flex-start' }}>
+            <Field id={'qty' + l.ingredientId} label={`${l.name} · ${fmtQty(l.qty)} ${l.unit} ordered`}>
+              <input className="fld num" id={'qty' + l.ingredientId} type="text" value={`Received ${fmtQty(l.received)} ${l.unit}`} disabled />
+            </Field>
+            <div />
+          </div>
+        ) : (
           <div key={l.ingredientId} className="frow" style={{ alignItems: 'flex-start' }}>
             <Field id={'qty' + l.ingredientId} label={`${l.name} · ${fmtQty(l.qty)} ${l.unit} ordered`} error={errors['qty' + l.ingredientId]}>
-              <input className="fld num" id={'qty' + l.ingredientId} type="number" min="0" step="0.001" value={got[l.ingredientId].qty}
-                onChange={e => set(l.ingredientId, { qty: e.target.value })} />
+              <input className="fld num" id={'qty' + l.ingredientId} type="text" inputMode="decimal" autoComplete="off" value={got[l.ingredientId].qty}
+                onChange={e => set(l.ingredientId, { qty: typed(e.target, true) })} />
             </Field>
             <Field id={'exp' + l.ingredientId} label="Expiry date (optional)" error={errors['exp' + l.ingredientId]}>
               <DatePicker id={'exp' + l.ingredientId} className="fld" min={tomorrow()} clearable value={got[l.ingredientId].expiry}
