@@ -1,5 +1,6 @@
 // One date picker for every date box (added, not in the mocks: the browser's own box looked different on every
-// page). The box shows and takes dd/mm/yyyy, and a calendar opens under it: the month with its weekdays, today ringed,
+// page). The box shows and takes dd/mm/yyyy: while typing only digits are kept and the slashes are put in (see mask),
+// and a calendar opens under it: the month with its weekdays, today ringed,
 // the chosen day dark and the days that can't be chosen greyed. The title switches to a month list and a year list.
 // Down enters the calendar, the arrow keys move in it, Enter picks and Escape closes; "Today" and "Clear" sit at the
 // bottom where they are allowed. The value stays yyyy-mm-dd, so nothing changes for the server.
@@ -32,6 +33,31 @@ const addMonths = (v: string, n: number) => { const [y, m, d] = parts(v); return
 const shown = (v: string) => (isRealDate(v) ? `${v.slice(8)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v);
 // the day after today: the first a batch can expire on (Batch.Expiry_Date is later than the day it is received)
 export const tomorrow = () => addDays(today(), 1);
+
+// the box's text from what was typed or pasted: digits only (at most 8) with the slashes put in, dd/mm/yyyy.
+//   "1" → "1" · "11" → "11/" · "1112" → "11/12/" · "11122026" → "11/12/2026" · "1/2/2027" → "01/02/2027"
+// A typed / - . or space ends a one-digit day or month ("1/" → "01/"). The day is 01 to 31: a first digit of 4 to 9
+// is "04/" to "09/", and a second digit that makes 00 or more than 31 is ignored. The month is 01 to 12 the same way
+// (a first digit of 2 to 9 is "02/" to "09/"). The year takes 4 digits. Whether the whole date is real (31/02) and
+// allowed (min / max) is checked as before, once it is complete.
+function mask(typed: string) {
+  let day = '', month = '', year = '', at = 0;      // at: 0 the day, 1 the month, 2 the year is being typed
+  for (const ch of typed) {
+    if (ch >= '0' && ch <= '9') {
+      if (at === 0) {
+        if (!day) { day = ch; if (ch >= '4') { day = '0' + ch; at = 1; } }
+        else if (Number(day + ch) >= 1 && Number(day + ch) <= 31) { day += ch; at = 1; }
+      } else if (at === 1) {
+        if (!month) { month = ch; if (ch >= '2') { month = '0' + ch; at = 2; } }
+        else if (Number(month + ch) >= 1 && Number(month + ch) <= 12) { month += ch; at = 2; }
+      } else if (year.length < 4) year += ch;
+    } else if ('/-. '.includes(ch)) {
+      if (at === 0 && day.length === 1 && day !== '0') { day = '0' + day; at = 1; }
+      else if (at === 1 && month.length === 1 && month !== '0') { month = '0' + month; at = 2; }
+    }
+  }
+  return day + (at >= 1 ? '/' + month : '') + (at >= 2 ? '/' + year : '');
+}
 
 // what was typed: dd/mm/yyyy (or d/m/yyyy, with / - . or a space between) or ddmmyyyy. complete: it has the shape of a
 // whole date, so it is passed on without waiting for the box to be left; date: it as yyyy-mm-dd when it is a real date
@@ -143,14 +169,29 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
     if (allowed(v)) pick(v);
   }
 
-  function type(t: string) {
+  function type(typed: string) {
+    // Backspace (or Delete) over a slash takes the digit before it too, or the slash would come straight back
+    let raw = typed;
+    if (raw.length === text.length - 1) {
+      let i = 0;
+      while (i < raw.length && raw[i] === text[i]) i++;
+      if (text[i] === '/') raw = raw.slice(0, Math.max(0, i - 1)) + raw.slice(i);
+    }
+    const t = mask(raw);
     setText(t);
     setBad('');
     setCur(null);
     if (!open) show();
     const { complete, date } = read(t);
     if (!t.trim() || complete) commit(t);
+    // the calendar follows what is typed: the date once it is real, before that the month typed (in the year typed,
+    // or the one shown)
+    const typedMonth = /^\d{2}\/(\d{2})\/(\d{0,4})$/.exec(t);
     if (date) setPage(date);
+    else if (typedMonth) {
+      setPage(iso(typedMonth[2].length === 4 ? Number(typedMonth[2]) : Number(page.slice(0, 4)), Number(typedMonth[1]) - 1, 1));
+      setView('days');
+    }
   }
 
   function leave() {
