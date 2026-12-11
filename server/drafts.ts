@@ -85,6 +85,7 @@ export async function draftForLow(conn: PoolConnection, ingredientId: string) {
   await retotal(conn, system, po.PO_ID);
   await notify(conn, {
     company: i.company, type: 'po', severity: 'a', title: `${i.name} added to draft ${po.PO_No}`,
-    body: `${i.supplier} · ${qty} ${i.unit} suggested · check it and submit it for approval`, link: '/suppliers',
+    // the key fact first, so a line cut short in the bell still says it
+    body: `${qty} ${i.unit} suggested · ${i.supplier}`, link: '/suppliers',
   });
 }

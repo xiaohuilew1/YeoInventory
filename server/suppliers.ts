@@ -230,7 +230,7 @@ router.post('/po/:id/submit', adminOnly, (req, res) => step(req, res, ['Draft', 
   if (po.supplierStatus !== 'Active') return `${po.supplier} is archived · restore the supplier first`;
   const error = await updatePo(conn, user, po, { Status: 'Awaiting Approval', Reason: null, Decision_Date: null });
   if (!error && user.kind !== 'BO') await notify(conn, { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} is awaiting your approval`,
-    body: `${user.name.split(' ')[0]} · ${po.supplier} · RM ${Number(po.Total_Amount).toFixed(2)}`, link: '/suppliers' });
+    body: `RM ${Number(po.Total_Amount).toFixed(2)} · ${po.supplier} · ${user.name.split(' ')[0]}`, link: '/suppliers' });
   return error || { ok: true, code: po.PO_No, message: `${po.PO_No} submitted` };
 }));
 
@@ -252,7 +252,7 @@ router.post('/po/:id/:decision', (req, res, next) => {
     if (!error) await notify(conn, decision === 'approve'
       // the administrator sends the approved PO to the supplier by hand (the system doesn't email it)
       ? { company: user.company_id, type: 'po', severity: 'g', title: `${po.PO_No} was approved`, body: `Download the PDF and email it to ${po.supplier}`, link: `/suppliers?po=${po.PO_No}` }
-      : { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} was rejected`, body: `${po.supplier} · ${reason}`, link: '/suppliers' });
+      : { company: user.company_id, type: 'po', severity: 'r', title: `${po.PO_No} was rejected`, body: `${reason} · ${po.supplier}`, link: '/suppliers' });
     return error || { ok: true, code: po.PO_No, supplier: po.supplier, message: `${po.PO_No} ${decision === 'approve' ? 'approved' : 'rejected'}` };
   });
 });

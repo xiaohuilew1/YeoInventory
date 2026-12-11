@@ -84,9 +84,11 @@ export default function Bell() {
         </div>
         <div className="npl">
           {data.items.map(x => (
-            <button type="button" key={x.id} className={'npr' + (x.unread ? ' unread' : '')} onClick={() => pick(x)}>
+            // a long title or detail is cut on screen: the full text is on hover and read out
+            <button type="button" key={x.id} className={'npr' + (x.unread ? ' unread' : '')} onClick={() => pick(x)}
+              title={`${x.title}\n${x.body}`} aria-label={`${x.unread ? 'Unread · ' : ''}${x.title} · ${x.body} · ${when(x.at)}`}>
               <span className={'ico ' + x.severity}><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d={ICON[x.type]} style={line} /></svg></span>
-              <span><span className="t">{x.unread && <span className="dot"></span>}<span>{x.title}</span></span><span className="b">{x.body}</span></span>
+              <span className="npt"><span className="t">{x.unread && <span className="dot"></span>}<span>{x.title}</span></span><span className="b">{x.body}</span></span>
               <span className="tm">{when(x.at)}</span>
             </button>
           ))}
