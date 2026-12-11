@@ -148,6 +148,9 @@ Every module keeps an audit trail (who did Add / Edit / Delete, newest first; on
 type, size, limit, range) with the same rules in the browser and the API (`shared/`).
 Popups are solid (nothing behind them shows through). A popup opened from inside a popup, such as Manage categories from the
 Add ingredient form, opens over it and keeps what was typed; Escape or a click outside closes only the top one.
+On the Ingredients, Menu, Orders and Suppliers pages, choices in forms are search boxes that start empty on Add (nothing is
+pre-selected), and list filters are search boxes too (empty means no filter); Staff, Profile and Reports keep plain dropdowns. A list that opens inside a popup never resizes or scrolls the popup: it opens under its box, or above it
+when there is no room, and only the list itself gets shorter.
 
 ## 3. Tech stack and repository layout
 
@@ -163,7 +166,8 @@ server/            Express API: index.ts (entry), db.ts, env.ts, roles.ts, auth.
                    reset.ts (db:reset), import.ts (db:import)
 shared/            Validation rules and constants used by both browser and API (schemas.ts, validate.ts, codes.ts, …)
 schema.sql         The whole database (19 tables, see section 6), run on every server start
-sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed
+sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed;
+                   fix_nt_link.sql: the one-off notification link fix (section 6)
 deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.ps1, check.mjs, aws/ (server bootstrap + templates)
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
 FEATURE_GAP_ANALYSIS.md
@@ -229,8 +233,11 @@ In the cloud every setting comes from **SSM Parameter Store** (`/yeo/NAME` → `
   `ALTER TABLE … ADD COLUMN …`), keep `schema.sql` in step with it, and apply it:
   locally with `npm run db:import`, in the cloud with `npm run deploy -- -Sql my-change.sql` (section 8).
   The cloud app user has `ALTER`, `CREATE`, `INDEX`, `REFERENCES` and data rights on its own schema, but **no `DROP`**.
-  The one exception is built into the start-up: `setupDatabase()` in `server/db.ts` lower-cases any supplier email written in capitals and adds
-  the `su_email_lower` CHECK to `Supplier` when it is missing (added in `f6c7dd0`; `schema.sql` has the rule for a new database).
+  Two exceptions are built into the start-up, `setupDatabase()` in `server/db.ts` (`schema.sql` has both rules for a new database):
+  it lower-cases any supplier email written in capitals and adds the `su_email_lower` CHECK to `Supplier` when it is missing (added in
+  `f6c7dd0`), and it replaces an old `nt_link` CHECK on `notifications` that refused a link with a `?name=value` part, such as the
+  "PO… was approved" alert's `/suppliers?po=…` (added in `b783d19`). `sql/fix_nt_link.sql` does the same for
+  `npm run deploy -- -Sql sql/fix_nt_link.sql`, which fixes the database before the new code starts.
 - **Rebuilding the cloud database** (a schema change `ALTER` can't express; **deletes every row**, ask the owner first). This was done
   once, on 2026-12-10, for the checklist build:
   1. Snapshot: `aws rds create-db-snapshot --db-instance-identifier yeo-inventory-db --db-snapshot-identifier before-my-rebuild`, and wait
@@ -669,5 +676,12 @@ Each of these was found by testing, and each can bite again:
   defaults (the Menu page's small hint text did, until `.micro` was added).
 - **Popups over popups** use `Layer` in `client/src/ui.tsx` (a portal on `document.body`, class `overlay sub`). Page-level Escape handlers
   return early while `layerOpen()` is true, so Escape closes only the top layer.
+- **Lists inside popups go through `fitList`** (`client/src/fitList.ts`, used by `Combo` and `PhoneInput`). A list that hangs past a
+  popup's bottom makes the popup scroll and covers Cancel / Save. The first fix (PH1) made the popup taller while the list was open, and
+  the popup jumped in size; since `cf36b87` the popup never changes: the list opens under its box when it fits inside the visible popup
+  (16px clear of the border), otherwise above it, and when neither side holds it, it opens on the roomier side and gets shorter.
+- **A notification must never undo a business action.** An alert is written in the same transaction as the action, so an alert the
+  database refuses rolls the action back: the "PO… was approved" link broke the old `nt_link` CHECK and every approval was undone
+  (fixed in `b783d19`). `server/notify.ts` now checks a link against `LINK_RULE` before the insert and falls back to the page part.
 - **Free plan**: bigger RDS classes and more than 1 day of backups are refused until the plan is upgraded; the plan (and the account) ends 2027-06-09 unless upgraded.
 - **Smart App Control** on the owner's PC once blocked a freshly downloaded unsigned native binary (rolldown) during a lockfile regeneration; it is now off.

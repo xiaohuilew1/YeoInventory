@@ -62,6 +62,17 @@ the existing `Supplier` table by itself ([README section 6](README.md#6-database
 `/var/log/yeo-deploy.log`, shows the same sequence: `49c4545`, `c6fa13b`, `c052179`, `2b0a111` and `d48458f` on 2026-12-10, then `153d74a`
 (Malaysia time; the log itself is in UTC).
 
+**2026-12-11, later: the bug fixes went live** (list in [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md#bug-fixes-2026-12-11)), in three
+deployments with `npm run deploy`, each followed by the 5 public checks, which all passed:
+
+| Deployed | Replaced | What |
+| --- | --- | --- |
+| `2a97683` | `153d74a` | The "Discard your changes?" and Manage categories popup fix (X1) on its own: its three commits were cherry-picked onto `main` as `b9aef40`, `aee24d2` and `2a97683` |
+| `203ec6f` | `2a97683` | The rest of the bug list (N1 to AI1), merged with `main`. Deployed with `-Sql sql/fix_nt_link.sql`, and both `ALTER` statements ran on the RDS database. The service log from before this deployment showed the N1 error on the live site ("Check constraint 'nt_link' is violated"): a purchase order approval had been undone, so that order has to be approved again |
+| `cf36b87` | `203ec6f` | Lists inside popups no longer resize the popup. About 19:26 Malaysia time, no SQL file, 16 seconds on the server; the live bundle (`index-UheMNcQY.js`) serves the new `fitList` |
+
+The check below was made at 10:05, before these deployments.
+
 ### Check of 2026-12-11: the latest code is live
 
 Made between 10:05 and 10:10 Malaysia time and read-only: AWS describe calls, four SSM Run Command scripts that only read (they are in the SSM history

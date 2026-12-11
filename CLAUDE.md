@@ -93,6 +93,10 @@ below describe the app as built.
   with lighter fields inside, toasts, menus, tooltips and pickers white.
 - A popup opened from inside a popup opens over it with `Layer` (client/src/ui.tsx) and never replaces it, so nothing
   typed is lost. Escape and a click outside close only the top one.
+- On Ingredients, Menu, Orders and Suppliers, choices in forms are search boxes (`Combo`) that start empty on Add, with nothing
+  pre-selected; saving an empty one shows "Choose …". Their list filters are search boxes too, and an empty box means no filter.
+- A list that opens inside a popup goes through `fitList` (client/src/fitList.ts): it never resizes or scrolls the popup. It
+  opens under its box, or above it when there is no room, and only the list gets shorter.
 - Each page loads only its own stylesheet: a class used on a page, or by a shared component it shows, must be defined in
   that page's CSS.
 

@@ -459,6 +459,38 @@ FC6) are in the commit messages, and the list itself is not in this repository.
 | `185f72d`, `fc95083`, `c1d1d3e`, `498cd32`, `d60b433` | **Inputs.** A form with unsaved changes asks "Discard your changes?"; Category, Supplier and Storage location are search boxes (`Combo`); one `DatePicker` for the twelve date boxes (dd/mm/yyyy); every dropdown opens on a real value (D) |
 | `6f1c889`, `bf47d19`, `e3c6f21`, `003d2e8`, `ffa3d25`, `8bf2576`, `86f9d3a`, `d213240`, `8212b45`, `14882bd` | **Wording and layout.** "Inventory" instead of "register" in the ingredient texts; internal IDs hidden on the Suppliers and Ingredients pages; batches shown as "Batch #n" per ingredient with used-up ones hidden; no picture placeholder on menu cards; the grey sentence under a page title stays on one row; chart hours read 8am, 10am, 12pm; more space under the password rules; a circular arrow on Restore supplier; "Manage categories" on its own row |
 
+### Bug fixes (2026-12-11)
+
+A second list from the owner (BUGFIX_v2, not in this repository; its item numbers are in the commit messages). All of it is live:
+X1 first, the rest as `203ec6f` (with `sql/fix_nt_link.sql`), then `cf36b87`; see
+[DEPLOYMENT.md](DEPLOYMENT.md#deployment-record-2026-12-09-region-ap-southeast-2).
+
+| Commits | Change |
+| --- | --- |
+| `b783d19` | **N1. Approving a purchase order works again.** The "PO… was approved" alert links to `/suppliers?po=…`, which the `nt_link` CHECK refused, so the insert failed and the approval was rolled back. The rule now allows one `?name=value` part (`schema.sql`, `setupDatabase()` on start, `sql/fix_nt_link.sql`), and `notify()` checks a link before writing it and falls back to the page, so an alert can never undo an action again |
+| `36951d7`, `dc7a1e4`, `612109c` (on `main` as `b9aef40`, `aee24d2`, `2a97683`) | **X1. Popups over a form read normally.** "Discard your changes?" has one shared stylesheet (`discard.css`): it never scrolls sideways, its text wraps, its two buttons are equal and its title is no longer grey on Ingredients. The Ingredients page's `.sub` rule no longer reaches the Manage categories and Manage locations popups |
+| `c9744d7`, `644e4d8`, `347b47c`, `f0b3a39`, `a7e5751`, `9637b98`, `7a83911` | **DD1 to DD7. Nothing is pre-selected.** The dropdowns in forms are search boxes (`Combo`) that start empty on Add: Category, Supplier and Storage location on Add ingredient; From batch and Reason on Record wastage (this reverses the earlier start on the batch that expires first and on "Expired"); Supplier and the item lines on a new purchase order, which opens blank; Payment terms on Add supplier; Category and the recipe units on Add menu item. Saving with an empty box shows "Choose …". The list filters on Ingredients, Suppliers and Orders are search boxes too, and an empty box means no filter. This replaces the earlier rule that every dropdown opens on a real value (D) |
+| `ed1a7fc` | **DT1. Date boxes.** Typing builds dd/mm/yyyy (the slashes go in by themselves, a day stays 01 to 31 and a month 01 to 12), and a pasted 11/12/2026, 11-12-2026 or 11122026 is accepted |
+| `ef8d512` | **BT1.** Every batch table has the same fixed column widths, so the columns line up under each ingredient |
+| `7464c8a` | **NB1.** The notifications popup keeps one width: a long title ends in "…", the body takes at most two lines, and the full text is in the tooltip |
+| `037c609` | **BG1.** The Suppliers page has the same background as the other pages |
+| `360359a`, `cf36b87` | **PH1. Lists inside popups.** A search box or phone country list near a popup's bottom made the popup scroll and covered Cancel / Save. PH1 made the popup taller while the list was open; `cf36b87` replaced that, because the popup jumped in size. Now the popup never changes: the list opens under its box when it fits, otherwise above it, and when neither side holds it, it opens on the roomier side and gets shorter, so only the list scrolls |
+| `8bb5a3a` | **AI1.** The AI insights text uses the full width of its card on the Dashboard and Reports |
+
+### UI description screenshots (2026-12-11)
+
+`docs/Yeo Inventory UI Description.docx` now has a screenshot of the app in each figure's frame: 229 figures, taken from a local
+copy of the app with demo data. That copy ran the code of `dc7a1e4` (N1 and X1, before DD1 to AI1 and `cf36b87`), so where those
+fixes changed a screen the picture shows it as before: dropdowns that open on a value, "All …" filter dropdowns, the Suppliers page
+without its background, the shorter AI insight line and the notifications popup before NB1.
+
+The 22 figures of screens that version did not have were removed, and the rest renumbered so the section and figure numbers have no
+gaps: the staff Join screen (14.1.11), Regenerate company code (14.9.4), Google's own account picker, and error messages for choices
+that could not be left empty or that the app handles another way (a duplicate dish is merged into its line, an order has no status
+field, the Approve button is never shown to an administrator). Since DD5, Payment terms can be left empty, so the two removed
+"invalid payment terms" figures (Add and Edit supplier) could now be taken. The descriptions of the staff sign-in screen and the
+Company section no longer mention a Join link or a Regenerate button.
+
 ## Still open (2026-12-10)
 
 - **Email:** the SMTP settings (for example a Gmail address and app password) are not set. Until they are, the passcode is
