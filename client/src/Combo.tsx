@@ -38,7 +38,8 @@ export function Combo({ id, value, options, placeholder, label, none, empty, set
   // keep the entry the arrow keys are on in view
   useEffect(() => { if (active >= 0) document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' }); }, [active]);
 
-  // inside a popup the list fits into it as it opens and as its entries change; closing gives the room back
+  // inside a popup the list fits into it (under or above the box) as it opens and as its entries change; the popup
+  // itself never changes size
   useLayoutEffect(() => {
     const el = list.current;
     if (!shown || !el) return;

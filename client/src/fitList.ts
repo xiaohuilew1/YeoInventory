@@ -1,24 +1,16 @@
-// A list that drops down from a box inside a popup (the phone field's country list, a search box's list) never makes
-// the popup scroll: it stays inside the popup with 16px to the popup's border. When it would run past the bottom the
-// popup grows taller (as far as its max-height allows), then the list gets shorter (never under 3 entries), and only
-// when even that does not fit does the list open above its box. Closing the list gives the room back (unfitList).
-// Each list keeps its own share of the room, so one list closing does not shrink the popup under another one.
+// A list that drops down from a box inside a popup (the phone field's country list, a search box's list) never changes
+// the popup: the popup keeps its height and never scrolls because of the list. The list stays inside the part of the
+// popup on screen, 16px clear of its border. It opens under its box when it fits there; near the bottom it opens above
+// its box; when neither side has room for all of it, it takes the side with more room and gets shorter to fit, so
+// only the list scrolls. While it stays open it keeps its side, so typing in the box (fewer entries) does not make it
+// jump. Closing the list puts it back under its box at its own length (unfitList).
 // A box that is not inside a popup (.modal) is left alone: fitList returns false.
 
-const CLEAR = 16;                                         // space kept between the list and the popup's border
-const room = new WeakMap<HTMLElement, Map<HTMLElement, number>>();  // popup → the height each open list needs
-
-// the popup is at least as tall as its open lists need (min-height; the popup's own max-height stays the limit)
-function hold(popup: HTMLElement, list: HTMLElement, px: number) {
-  const all = room.get(popup) ?? new Map<HTMLElement, number>();
-  room.set(popup, all);
-  if (px > 0) all.set(list, px); else all.delete(list);
-  const most = Math.max(0, ...all.values());
-  popup.style.minHeight = most ? most + 'px' : '';
-}
+const CLEAR = 16;                              // space kept between the list and the popup's border
+const upward = new WeakSet<HTMLElement>();     // the open lists that opened above their box
 
 // pop: the list as it is placed (absolute, under its box); scroller: the part of it that scrolls (gets shorter).
-// Call it each time the list opens and when its entries change; the room it takes only grows until unfitList.
+// Call it each time the list opens and when its entries change.
 export function fitList(pop: HTMLElement, scroller: HTMLElement): boolean {
   const popup = pop.closest<HTMLElement>('.modal'), box = pop.offsetParent as HTMLElement | null;
   if (!popup || !box || !popup.contains(box)) return false;
@@ -29,36 +21,34 @@ export function fitList(pop: HTMLElement, scroller: HTMLElement): boolean {
   const y = (el: HTMLElement) => (el.getBoundingClientRect().top - frame.top) / scale - popup.clientTop + popup.scrollTop;
   const boxTop = y(box), boxEnd = boxTop + box.offsetHeight, popTop = y(pop), tall = pop.offsetHeight;
   const gap = popTop >= boxEnd ? popTop - boxEnd : boxTop - popTop - tall;   // the page's space between box and list
-  const below = boxEnd + gap, above = boxTop - gap;
 
-  // how tall the popup's content is without the list, and how tall the popup may get
-  pop.style.display = 'none';
-  const content = popup.scrollHeight;
-  pop.style.display = '';
-  const edges = popup.offsetHeight - popup.clientHeight;
-  const limit = Math.max(content, (parseFloat(getComputedStyle(popup).maxHeight) || Infinity) - edges);
-  const mine = room.get(popup)?.get(pop) ?? 0;
-  const take = (need: number) => hold(popup, pop, Math.max(mine, need > content ? need + edges : 0));
+  // the room under and above the box, inside the part of the popup on screen
+  const roomBelow = popup.scrollTop + popup.clientHeight - CLEAR - (boxEnd + gap);
+  const roomAbove = boxTop - gap - (popup.scrollTop + CLEAR);
 
-  // the list may get shorter down to 3 entries (all of them when it has 3 or fewer)
-  const fourth = scroller.querySelectorAll<HTMLElement>('[role="option"]')[3];
-  const least = fourth ? fourth.offsetTop + scroller.offsetHeight - scroller.clientHeight : scroller.offsetHeight;
-  const spare = Math.max(0, scroller.offsetHeight - least);
-  const shorten = (by: number) => { scroller.style.maxHeight = scroller.offsetHeight - by + 'px'; };
-  const openUp = () => { pop.style.top = 'auto'; pop.style.bottom = `calc(100% + ${gap}px)`; };
+  const side = (up: boolean) => {
+    if (up) { pop.style.top = 'auto'; pop.style.bottom = `calc(100% + ${gap}px)`; upward.add(pop); }
+    else upward.delete(pop);
+  };
 
-  const needBelow = below + tall + CLEAR, overAbove = tall + CLEAR - above;
-  if (needBelow <= limit) take(needBelow);                                              // the popup grows to hold it
-  else if (needBelow - limit <= spare) { shorten(needBelow - limit); take(limit); }     // the list gets shorter
-  else if (overAbove <= 0) openUp();                                                    // no room below: above the box
-  else if (overAbove <= spare) { shorten(overAbove); openUp(); }
-  else { shorten(spare); take(limit); }                                                 // the window is too short for it
+  // all of it fits: on the side it is already on, else under the box, else above it
+  const keepUp = upward.has(pop) && tall <= roomAbove;
+  if (keepUp || (tall > roomBelow && tall <= roomAbove)) { side(true); return true; }
+  if (tall <= roomBelow) { side(false); return true; }
+
+  // neither side holds all of it: the side with more room, and the list gets shorter to fit there, never under one
+  // entry (only a window too short even for one entry lets the list reach past the popup's edge)
+  const up = roomAbove > roomBelow;
+  side(up);
+  const first = scroller.querySelector<HTMLElement>('[role="option"]');
+  const one = first ? first.offsetTop + first.offsetHeight + scroller.offsetHeight - scroller.clientHeight : scroller.offsetHeight;
+  const cut = Math.min(tall - (up ? roomAbove : roomBelow), scroller.offsetHeight - one);
+  if (cut > 0) scroller.style.maxHeight = scroller.offsetHeight - cut + 'px';
   return true;
 }
 
-// the list closed: the popup goes back to its own height and the list to its own place and length
+// the list closed: back to its own place and length
 export function unfitList(pop: HTMLElement, scroller: HTMLElement) {
   pop.style.top = pop.style.bottom = scroller.style.maxHeight = '';
-  const popup = pop.closest<HTMLElement>('.modal');
-  if (popup) hold(popup, pop, 0);
+  upward.delete(pop);
 }
