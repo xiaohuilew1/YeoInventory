@@ -695,10 +695,14 @@ function arriving(expected: string) {
 
 function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => void; saved: (msg: string) => void; reload: () => void }) {
   const [mode, setMode] = useState<Mode>('in');
-  // wastage starts on the batch that expires first (g.batches comes in that order; expired ones included) and the first
-  // reason, Expired. adjPo: the approved purchase order this delivery is received against ("Receive now"; empty: a
-  // delivery by hand)
-  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: g.batches[0]?.id ?? '', adjReason: removeReasons[0], adjOther: '', adjNote: '', adjPo: '', cntQty: '', cntReason: '' });
+  // wastage starts with nothing chosen: the user picks the batch and the reason. adjPo: the approved purchase order this
+  // delivery is received against ("Receive now"; empty: a delivery by hand)
+  const [f, setF] = useState<Form>({ adjQty: '', adjExp: '', adjBatch: '', adjReason: '', adjOther: '', adjNote: '', adjPo: '', cntQty: '', cntReason: '' });
+  // the From batch box shows a batch as "Batch #1 · 9 L left · expires 28 Dec 2026" (g.batches: nearest expiry first,
+  // expired ones included, no expiry last); the form keeps the id of the batch the text names
+  const batchLine = (b: Batch) => `Batch #${b.no} · ${fmtQty(b.qty)} ${g.unit} left · ${b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}`;
+  const batchNamed = (v: string) => g.batches.find(b => sameName(batchLine(b), v));
+  const [batchText, setBatchText] = useState('');
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
   const { typesPast, pastesPast, edited } = useLimit(NOTE_MAX);
@@ -711,6 +715,8 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
     setF(p => ({ ...p, [id]: value }));
     if (!edited(id)) setErrors(({ [id]: _, ...rest }) => rest);
   }
+  // a search box left with text that is not one of its entries shows the field's message at once (empty: on save)
+  const leftWith = (id: string, v: string, ok: boolean, message: string) => { if (v && !ok) setErrors(p => ({ ...p, [id]: message })); };
   // a note or reason box never takes more than 255 characters: typing or pasting past that says so under it
   const limit = (id: string, message: string) => ({
     maxLength: NOTE_MAX,
@@ -794,14 +800,11 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
 
         {mode === 'out' && (
           <Field id="adjBatch" label="From batch" error={errors.adjBatch} icon>
-            <select className="fld" id="adjBatch" value={f.adjBatch} onChange={e => set('adjBatch', e.target.value)} disabled={!g.batches.length}>
-              {!g.batches.length && <option value="">No batches on hand</option>}
-              {g.batches.map(b => (
-                <option key={b.id} value={b.id}>
-                  Batch #{b.no} · {fmtQty(b.qty)} {g.unit} left · {b.expires ? `expires ${fmtDate(b.expires)}${daysUntil(b.expires) < 0 ? ' (expired)' : ''}` : 'no expiry'}
-                </option>
-              ))}
-            </select>
+            <Combo id="adjBatch" value={batchText} options={g.batches.map(b => ({ label: batchLine(b) }))} label="From batch"
+              placeholder={g.batches.length ? 'Search a batch…' : 'No batches on hand'} disabled={!g.batches.length}
+              none="No batch found" empty="No batches on hand"
+              set={v => { setBatchText(v); set('adjBatch', batchNamed(v)?.id ?? ''); }}
+              touch={v => leftWith('adjBatch', v, !!batchNamed(v), 'Choose which batch this comes from')} />
           </Field>
         )}
 
@@ -850,10 +853,11 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
         )}
         {mode === 'out' && (
           <Field id="adjReason" label="Reason" error={errors.adjReason || errors.adjOther}>
-            <select className="fld" id="adjReason" value={f.adjReason}
-              onChange={e => { set('adjReason', e.target.value); if (e.target.value === 'Others') setTimeout(() => document.getElementById('adjOther')?.focus(), 0); }}>
-              {removeReasons.map(r => <option key={r}>{r}</option>)}
-            </select>
+            <Combo id="adjReason" value={f.adjReason} options={removeReasons.map(r => ({ label: r }))} label="Reason"
+              placeholder="Search a reason…" none="No reason found" empty="No reason found"
+              set={v => set('adjReason', v)}
+              touch={v => leftWith('adjReason', v, removeReasons.includes(v as any), 'A reason is required')}
+              onPick={v => { if (v === 'Others') setTimeout(() => document.getElementById('adjOther')?.focus(), 0); }} />
             <div className="oline" hidden={f.adjReason !== 'Others'}>
               <span>Describe:</span><input id="adjOther" type="text" aria-label="Describe the reason" {...box('adjOther')} {...limit('adjOther', 'Reason cannot exceed 255 characters')} />
             </div>
