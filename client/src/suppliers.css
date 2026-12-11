@@ -289,8 +289,15 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .combo .ci{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink3);pointer-events:none}
 .clist{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:6;background:#fff;border:1px solid var(--stroke);border-radius:12px;box-shadow:var(--shadow2);max-height:168px;overflow:auto;padding:4px}
 .clist button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
-.clist button:hover{background:var(--chip)}
+.clist button:hover,.clist button.on{background:var(--chip)}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
+/* a grey note after an entry, not part of it: how many purchase orders have that status */
+.clist .cnote{margin-left:6px;font-weight:400;color:var(--ink3)}
+/* a search box that is switched off: nothing to choose from yet, or not yet (its placeholder says why) */
+.combo .fld:disabled{cursor:not-allowed;opacity:.6}
+/* a search box used as a list filter (empty: no filter): a pill like the other boxes of the filter bar, list underneath */
+.fcombo .selp{width:170px;padding-right:13px;background-image:none;cursor:text}
+.fcombo .clist{right:auto;min-width:100%;width:max-content;max-width:280px}
 .selchips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-width:none}
 .selchips span{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;min-width:0}
 .selchips span .nm2{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

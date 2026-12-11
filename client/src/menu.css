@@ -243,6 +243,8 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .clist button{display:block;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
 .clist button:hover,.clist button.on{background:var(--chip)}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
+/* a search box that is switched off: nothing to choose from yet, or not yet (its placeholder says why) */
+.combo .fld:disabled{cursor:not-allowed;opacity:.6}
 .clist .ghd{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);padding:7px 10px 3px}
 /* the last line of an ingredient list: add the typed name as a new ingredient (stays in view while the list scrolls) */
 .clist .newing{position:sticky;bottom:-4px;margin-top:4px;border-top:1px solid var(--hair);border-radius:0 0 8px 8px;background:#fff;color:var(--ink2)}

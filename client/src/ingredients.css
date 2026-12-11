@@ -318,6 +318,11 @@ html[data-theme="dark"] .clist{background:#24252c}
 .clist button:hover,.clist button.on{background:var(--chip)}
 .clist .ghd{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);padding:7px 10px 3px}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
+/* a search box that is switched off: nothing to choose from yet, or not yet (its placeholder says why) */
+.combo .fld:disabled{cursor:not-allowed;opacity:.6}
+/* a search box used as a list filter (empty: no filter): a pill like the other boxes of the filter bar, list underneath */
+.fcombo .selp{width:170px;padding-right:13px;background-image:none;cursor:text}
+.fcombo .clist{right:auto;min-width:100%;width:max-content;max-width:280px}
 .crow{display:flex;align-items:center;gap:10px;margin-bottom:9px}
 .crow .fld{flex:1;padding:10px 13px;font-size:13px}
 .crow .ccnt{width:72px;flex-shrink:0;text-align:right;font-size:11px;color:var(--ink3);font-weight:600}

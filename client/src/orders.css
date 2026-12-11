@@ -254,9 +254,14 @@ tr.exprow.open .expbox{grid-template-rows:1fr}
 .combo{position:relative;min-width:0;margin-top:12px}
 .clist{position:absolute;bottom:calc(100% + 4px);left:0;right:0;z-index:6;background:#fff;border:1px solid var(--stroke);border-radius:12px;box-shadow:var(--shadow2);max-height:168px;overflow:auto;padding:4px}
 .clist button{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
-.clist button:hover{background:var(--chip)}
+.clist button:hover,.clist button.on{background:var(--chip)}
 .clist button .cp{color:var(--ink3);font-weight:600;white-space:nowrap}
 .clist .none{padding:8px 10px;font-size:11px;color:var(--ink3)}
+/* a search box used as a list filter (empty: the active orders): a pill like the other boxes of the filter bar; unlike
+   the item picker above it has no top margin and its list opens downward */
+.combo.fcombo{margin-top:0}
+.fcombo .selp{width:170px;padding-right:13px;background-image:none;cursor:text}
+.fcombo .clist{top:calc(100% + 4px);bottom:auto;right:auto;min-width:100%;width:max-content;max-width:280px}
 .step{display:flex;align-items:center;gap:8px}
 .step button{width:26px;height:26px;border:1px solid var(--stroke);background:var(--chip);border-radius:99px;font-size:13px;line-height:1;cursor:pointer;transition:transform .15s ease}
 .step button:active{transform:scale(.9)}
