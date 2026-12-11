@@ -82,7 +82,8 @@ function Purchasing({ me }: { me: User }) {
   const [switched, setSwitched] = useState(false);           // the tab panel fades in after a switch
   const [view, setView] = useState<'main' | 'audit'>('main');
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
-  const [poFilter, setPoFilter] = useState({ status: 'all', supplier: 'all' });
+  // the text in the purchase order Status and Supplier filter boxes (empty: no filter)
+  const [poFilter, setPoFilter] = useState({ status: '', supplier: '' });
   const [dirFilter, setDirFilter] = useState({ q: '', show: 'active' });
   const [busy, setBusy] = useState('');                       // which row button shows a spinner
   const modal = useModal<ModalName>();
@@ -173,7 +174,7 @@ function Purchasing({ me }: { me: User }) {
 
   const count = (s: PoStatus) => data.pos.filter(p => p.status === s).length;
   const late = data.pos.filter(p => p.status === 'Approved' && p.expected && p.expected < today).length;
-  const pos = data.pos.filter(p => (poFilter.status === 'all' || p.status === poFilter.status) && (poFilter.supplier === 'all' || p.supplierId === poFilter.supplier));
+  const pos = data.pos.filter(p => (!poFilter.status || sameName(p.status, poFilter.status)) && (!poFilter.supplier || sameName(p.supplier, poFilter.supplier)));
   const dq = dirFilter.q.trim().toLowerCase();
   const suppliers = data.suppliers.filter(s => (dirFilter.show === 'archived' ? s.archived : !s.archived) && (!dq || s.name.toLowerCase().includes(dq)));
   const activeSuppliers = data.suppliers.filter(s => !s.archived);
@@ -266,14 +267,13 @@ function Purchasing({ me }: { me: User }) {
               <h2>Purchase orders</h2>
               <div className="hsub">Edit and submit drafts · the business owner approves · record the goods when they arrive and stock goes up.</div>
               <div className="fbar">
-                <select className="selp" aria-label="Filter by status" value={poFilter.status} onChange={e => setPoFilter({ ...poFilter, status: e.target.value })}>
-                  <option value="all">All statuses</option>
-                  {PO_STATUS.map(s => <option key={s} value={s}>{s} ({count(s)})</option>)}
-                </select>
-                <select className="selp" aria-label="Filter by supplier" value={poFilter.supplier} onChange={e => setPoFilter({ ...poFilter, supplier: e.target.value })}>
-                  <option value="all">All suppliers</option>
-                  {data.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                {/* search boxes, empty = all; text that names nothing shows "No purchase orders found" */}
+                <Combo id="fPoStatus" className="fcombo" inputClass="selp" value={poFilter.status} options={PO_STATUS.map(s => ({ label: s, note: `(${count(s)})` }))}
+                  placeholder="Search a status…" label="Filter by status" none="No status found" empty="No status found"
+                  set={v => setPoFilter(f => ({ ...f, status: v }))} touch={() => {}} />
+                <Combo id="fPoSupplier" className="fcombo" inputClass="selp" value={poFilter.supplier} options={data.suppliers.map(s => ({ label: s.name }))}
+                  placeholder="Search a supplier…" label="Filter by supplier" none="No supplier found" empty="No suppliers yet"
+                  set={v => setPoFilter(f => ({ ...f, supplier: v }))} touch={() => {}} />
               </div>
               <div className="tblwrap">
                 <table aria-label="Purchase orders">
@@ -351,10 +351,12 @@ function Purchasing({ me }: { me: User }) {
                   <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={P.search} style={stroke(1.5)} /></svg>
                   <input type="text" placeholder="Search by name…" aria-label="Search suppliers by name" value={dirFilter.q} onChange={e => setDirFilter({ ...dirFilter, q: e.target.value })} />
                 </div>
-                <select className="selp" aria-label="Show" value={dirFilter.show} onChange={e => setDirFilter({ ...dirFilter, show: e.target.value })}>
-                  <option value="active">Active suppliers</option>
-                  <option value="archived">Archived suppliers</option>
-                </select>
+                {/* two fixed views, not a list to search */}
+                <div className="showpills" role="group" aria-label="Show">
+                  {[['active', 'Active'], ['archived', 'Archived']].map(([key, label]) => (
+                    <button key={key} type="button" aria-pressed={dirFilter.show === key} onClick={() => setDirFilter({ ...dirFilter, show: key })}>{label}</button>
+                  ))}
+                </div>
               </div>
               <div className="tblwrap">
                 <table aria-label="Supplier directory">

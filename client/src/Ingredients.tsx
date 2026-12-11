@@ -93,7 +93,8 @@ const UNIT_NAMES: Record<string, string> = { kg: 'kilograms (kg)', g: 'grams (g)
 
 export default function Ingredients({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const [filter, setFilter] = useState({ q: '', status: 'all', cat: 'all', loc: 'all' });
+  // cat / loc: the text in the Category and Storage location filter boxes (empty: every category / location)
+  const [filter, setFilter] = useState({ q: '', status: 'all', cat: '', loc: '' });
   const [view, setView] = useState<'cat' | 'loc' | 'all'>('cat');
   const [page, setPage] = useState<'main' | 'audit'>('main');    // the inventory, or the audit trail in its place
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
@@ -222,8 +223,8 @@ export default function Ingredients({ me }: { me: User }) {
       if (filter.status === 'exp' && !expiringOrExpired(g)) return false;
       if ((filter.status === 'low' || filter.status === 'out') && statusOf(g) !== filter.status) return false;
     }
-    if (filter.cat !== 'all' && g.category !== filter.cat) return false;
-    if (filter.loc !== 'all' && g.location !== filter.loc) return false;
+    if (filter.cat && !sameName(g.category, filter.cat)) return false;
+    if (filter.loc && !sameName(g.location, filter.loc)) return false;
     return !q || g.name.toLowerCase().includes(q);
   });
 
@@ -362,14 +363,13 @@ export default function Ingredients({ me }: { me: User }) {
               <button key={key} aria-pressed={filter.status === key} onClick={() => setFilter({ ...filter, status: key })}>{label}</button>
             ))}
           </div>
-          <select className="selp" aria-label="Category" value={filter.cat} onChange={e => setFilter({ ...filter, cat: e.target.value })}>
-            <option value="all">All categories</option>
-            {data.categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-          </select>
-          <select className="selp" aria-label="Storage location" value={filter.loc} onChange={e => setFilter({ ...filter, loc: e.target.value })}>
-            <option value="all">All locations</option>
-            {data.locations.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-          </select>
+          {/* category and location filters: search boxes, empty = all; text that names nothing shows "No ingredients found" */}
+          <Combo id="fCat" className="fcombo" inputClass="selp" value={filter.cat} options={data.categories.map(c => ({ label: c.name }))}
+            placeholder="Search a category…" label="Filter by category" none="No category found" empty="No categories yet"
+            set={v => setFilter(p => ({ ...p, cat: v }))} touch={() => {}} />
+          <Combo id="fLoc" className="fcombo" inputClass="selp" value={filter.loc} options={data.locations.map(c => ({ label: c.name }))}
+            placeholder="Search a location…" label="Filter by storage location" none="No location found" empty="No locations yet"
+            set={v => setFilter(p => ({ ...p, loc: v }))} touch={() => {}} />
           <div className="tabs" role="tablist" aria-label="View">
             <button role="tab" aria-selected={view === 'cat'} onClick={() => setView('cat')}>By category</button>
             <button role="tab" aria-selected={view === 'loc'} onClick={() => setView('loc')}>By location</button>

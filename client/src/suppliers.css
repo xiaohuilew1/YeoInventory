@@ -393,6 +393,11 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 
 /* search box, filter selects and the Cancelled badge (purchase order and directory filters) */
 .fbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:2px 0 12px}
+/* the supplier directory's Active | Archived switch: two fixed views (like the Ingredients page's view switch) */
+.showpills{display:flex;background:var(--chip);border:1px solid var(--stroke);border-radius:99px;padding:3px;gap:2px}
+.showpills button{border:none;background:transparent;border-radius:99px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;color:var(--ink2);transition:background-color .25s ease,color .25s ease,transform .15s ease;white-space:nowrap}
+.showpills button:active{transform:scale(.96)}
+.showpills button[aria-pressed="true"]{background:var(--inkbtn);color:var(--inkbtn-fg)}
 .search-tbl{position:relative;width:min(300px,100%)}
 .search-tbl svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--ink3)}
 .search-tbl input{width:100%;height:36px;padding:0 12px 0 30px;border-radius:99px;border:1px solid var(--stroke);background:var(--field);font-size:13px;outline:none;transition:border-color .2s ease}

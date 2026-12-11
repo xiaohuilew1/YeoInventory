@@ -10,6 +10,8 @@ import { fmtQty } from '../../shared/ingredients';
 import { reasonError, canComplete, canEdit, canVoid, canArchive, MAX_UNITS } from '../../shared/orders';
 import { ORDER_STATUS, type OrderStatus } from '../../shared/codes';
 import { DatePicker } from './DatePicker';
+import { Combo } from './Combo';
+import { sameName } from '../../shared/schemas';
 
 // ids follow the data dictionary: O0000001 (order), ORD000001 (its number), M0001 (menu item)
 type Line = { dishId: string; name: string; price: number; qty: number };
@@ -44,7 +46,8 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 
 export default function Orders({ me }: { me: User }) {
   const [data, setData] = useState<Data | null>(null);
-  const [filter, setFilter] = useState({ q: '', from: '', to: '', status: 'active' });
+  // status: the text in the Status filter box (empty: every order except the archived ones)
+  const [filter, setFilter] = useState({ q: '', from: '', to: '', status: '' });
   const [day, setDay] = useState(todayIso());
   const [daily, setDaily] = useState<Daily | null>(null);
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
@@ -126,7 +129,7 @@ export default function Orders({ me }: { me: User }) {
   // the rows that pass the search (order number), the date range and the status filter
   const q = filter.q.trim().toLowerCase();
   const list = data.orders.filter(o => {
-    if (filter.status === 'active' ? o.status === 'Archived' : filter.status !== 'all' && o.status !== filter.status) return false;
+    if (filter.status ? !sameName(o.status, filter.status) : o.status === 'Archived') return false;
     const d = o.createdAt.slice(0, 10);
     if (filter.from && d < filter.from) return false;
     if (filter.to && d > filter.to) return false;
@@ -173,11 +176,10 @@ export default function Orders({ me }: { me: User }) {
             <DatePicker className="selp" ownError clearable style={{ backgroundImage: 'none', paddingRight: 13, width: 122, cursor: 'text' }} value={filter.from} max={today} onChange={v => setFilter({ ...filter, from: v })} /></label>
           <label className="micro" style={{ margin: 0, display: 'flex', gap: 6, alignItems: 'center' }}>To
             <DatePicker className="selp" ownError clearable style={{ backgroundImage: 'none', paddingRight: 13, width: 122, cursor: 'text' }} value={filter.to} max={today} onChange={v => setFilter({ ...filter, to: v })} /></label>
-          <select className="selp" aria-label="Filter by status" value={filter.status} onChange={e => setFilter({ ...filter, status: e.target.value })}>
-            <option value="active">All but archived</option>
-            <option value="all">All statuses</option>
-            {ORDER_STATUS.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
+          {/* status filter: a search box; empty = the active orders (archived hidden), a status = only that status */}
+          <Combo id="fStatus" className="fcombo" inputClass="selp" value={filter.status} options={ORDER_STATUS.map(s => ({ label: s }))}
+            placeholder="Search a status…" label="Filter by status" none="No status found" empty="No status found"
+            set={v => setFilter(p => ({ ...p, status: v }))} touch={() => {}} />
           {boss && (
             <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '10px 16px', fontSize: 13 }} onClick={() => setView('audit')}>
               <Icon d={P.clock} size={13} />View audit trail
