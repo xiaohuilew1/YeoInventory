@@ -8,6 +8,7 @@ import { daysUntil } from '../../shared/ingredients';
 import { label, AUDIT_LABEL } from '../../shared/codes';
 import { cleanText, noSpaces } from '../../shared/schemas';
 import { listNameError } from '../../shared/validate';
+import './discard.css';
 
 export type Toast = (msg: string, kind?: 'ok' | 'err' | 'nt') => void;
 // a category (plain text on each row): id is its name; system = one of the system's own list
@@ -141,10 +142,10 @@ export function useLeave(dirty: boolean, close: () => void, guard?: Guard) {
 // the question before typed changes are lost: Escape and a click outside keep editing
 function ConfirmDiscard({ keep, discard }: { keep: () => void; discard: () => void }) {
   return (
-    <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="mDiscT" aria-describedby="mDiscP" style={{ width: 'min(400px,100%)' }}>
+    <div className="modal discard" role="alertdialog" aria-modal="true" aria-labelledby="mDiscT" aria-describedby="mDiscP">
       <div className="mh"><h2 id="mDiscT">Discard your changes?</h2></div>
       <div className="mb">
-        <p className="dlgp" id="mDiscP" style={{ margin: '2px 0 0' }}>You have unsaved changes. If you leave now they will be lost.</p>
+        <p className="dlgp" id="mDiscP">You have unsaved changes. If you leave now they will be lost.</p>
         <div className="mfoot">
           <button type="button" className="btn btn-ghost" autoFocus onClick={keep}>Keep editing</button>
           <button type="button" className="btn btn-red-solid" onClick={discard}>Discard</button>

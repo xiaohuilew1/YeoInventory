@@ -1,0 +1,20 @@
+/* ===== "Discard your changes?" (added, not in the mocks) =====
+   The small question ConfirmDiscard (client/src/ui.tsx) shows over a form with unsaved changes, on every page
+   that has one. Loaded once for all pages, so it looks the same everywhere. It always opens in a Layer
+   (.overlay.sub), so every selector starts there: that is more specific than the page's own .modal, .mb, .mfoot
+   and .dlgp rules, which come later in the page. The page's colours (--ink2) are used as they are. */
+
+/* one fixed width that never scrolls sideways: the border is inside the width, and nothing inside is wider.
+   white-space resets what the Ingredients page's .sub rule (nowrap, for table sub-text) passes down from the layer. */
+.overlay.sub .modal.discard{width:min(400px,100%);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;white-space:normal}
+
+/* the same 22px on the left and the right for the title, the text and the buttons */
+.overlay.sub .modal.discard .mh,
+.overlay.sub .modal.discard .mb{padding-left:22px;padding-right:22px}
+.overlay.sub .modal.discard .dlgp{margin:2px 0 0;font-size:13px;line-height:1.6;color:var(--ink2);overflow-wrap:anywhere}
+
+/* the two buttons share the row equally, so the space left of "Keep editing" equals the space right of "Discard" */
+.overlay.sub .modal.discard .mfoot{display:flex;gap:10px;margin-top:16px}
+.overlay.sub .modal.discard .mfoot .btn{flex:1 1 0;min-width:0;box-sizing:border-box;padding:12px;font-size:13px}
+/* the same 1px border as "Keep editing" (in its own colour), or "Discard" ends up 2px narrower */
+.overlay.sub .modal.discard .mfoot .btn-red-solid{border:1px solid var(--red)}
