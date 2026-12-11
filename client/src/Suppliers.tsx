@@ -13,7 +13,8 @@ import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poRe
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
-import { isRealDate, plainNumber } from '../../shared/schemas';
+import { isRealDate, plainNumber, sameName } from '../../shared/schemas';
+import { Combo } from './Combo';
 import { DatePicker, tomorrow } from './DatePicker';
 import { METHOD_LABEL, type Method, type Suggestion } from '../../shared/forecast';
 
@@ -465,60 +466,86 @@ function Purchasing({ me }: { me: User }) {
 
 // ---------- create or edit a purchase order (Draft / Rejected) ----------
 
-type Row = { ingredientId: string; qty: string; price: string };
+// one line of the form: the ingredient (its id, and the text in its search box), quantity and unit price
+type Row = { ingredientId: string; name: string; qty: string; price: string };
+const emptyRow = (): Row => ({ ingredientId: '', name: '', qty: '', price: '' });
+// a line has something in it: an ingredient (or text in its box), a quantity or a price
+const hasContent = (r: Row) => !!(r.ingredientId || cleanText(r.name) || noSpaces(r.qty) || noSpaces(r.price));
+// what the API takes for a line
+const lineOf = ({ ingredientId, qty, price }: Row) => ({ ingredientId, qty, price });
 
 function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }: {
   editing: Po | null; suppliers: Supplier[]; ingredients: Ing[]; close: () => void;
   saved: (title: string, body: string) => void; addSupplier: () => void;
 }) {
   const p = editing;
-  // a line for an ingredient: the suggested quantity when it is low, and the last price
-  const rowFor = (g: Ing): Row => ({ ingredientId: g.id, qty: g.stock <= g.min ? String(g.suggestion?.qty ?? suggestedQty(g.stock, g.min)) : '', price: Number(g.price).toFixed(2) });
-  const lowRows = (supplierId: string) => ingredients.filter(i => i.supplierId === supplierId && i.stock <= i.min).map(rowFor);
-  // a new PO starts on the first active supplier A to Z, with its low ingredients and its delivery date
-  const first = p ? undefined : suppliers[0];
-  const [supplierId, setSupplierId] = useState(p?.supplierId ?? first?.id ?? '');
-  const [expected, setExpected] = useState(p?.expected ?? (first ? plusDays(first.leadTime) : ''));
-  const [rows, setRows] = useState<Row[]>(p ? p.lines.map(l => ({ ingredientId: l.ingredientId, qty: String(l.qty), price: Number(l.price).toFixed(2) }))
-    : first ? lowRows(first.id) : []);
+  // a new PO starts blank: no supplier, one empty line and no delivery date (it follows the supplier's lead time once
+  // one is picked). The system's own drafts are made on the server (server/drafts.ts), not here. Editing a Draft or
+  // Rejected PO keeps its supplier (locked) and its lines.
+  const [supplierId, setSupplierId] = useState(p?.supplierId ?? '');
+  const [supText, setSupText] = useState(p?.supplier ?? '');   // the text in the Supplier box
+  const [expected, setExpected] = useState(p?.expected ?? '');
+  const [rows, setRows] = useState<Row[]>(p ? p.lines.map(l => ({ ingredientId: l.ingredientId, name: l.name, qty: String(l.qty), price: Number(l.price).toFixed(2) }))
+    : [emptyRow()]);
   const [errors, setErrors] = useState<Form>({});
   const [busy, setBusy] = useState(false);
 
   // the supplier's active ingredients (the only ones a PO of theirs can list)
   const mine = ingredients.filter(i => i.supplierId === supplierId);
   const ingOf = (id: string) => ingredients.find(i => i.id === id);
+  const supplierNamed = (v: string) => suppliers.find(s => sameName(s.name, v));
 
-  // a new PO: pick the supplier, then its low ingredients come in with the suggested quantity and the last price
-  function pickSupplier(id: string) {
-    setSupplierId(id);
-    const s = suppliers.find(x => x.id === id);
+  // another supplier: its lead time sets the delivery date and the lines start again from one empty line. When a line
+  // has something in it, "Discard your changes?" asks first; Keep editing leaves the supplier as it was.
+  const next = useRef('');
+  function applySupplier() {
+    const s = suppliers.find(x => x.id === next.current);
+    setSupplierId(next.current);
+    setSupText(s?.name ?? '');
     setExpected(s ? plusDays(s.leadTime) : '');
-    setRows(lowRows(id));
+    setRows([emptyRow()]);
     setErrors({});
+  }
+  const change = useLeave(rows.some(hasContent), applySupplier);
+  // the Supplier box was left or an entry picked: a supplier other than the chosen one is taken (asking first). Text
+  // that names no supplier changes nothing and shows the error (an empty box: on save).
+  function commitSupplier(v: string) {
+    const s = supplierNamed(v);
+    if (!s) { if (v) setErrors(e => ({ ...e, poSupplier: 'Choose a supplier' })); return; }
+    if (s.id === supplierId) return;
+    next.current = s.id;
+    setSupText(suppliers.find(x => x.id === supplierId)?.name ?? '');   // the chosen one stays in the box until Discard
+    change.leave();
   }
 
   function setRow(k: number, change: Partial<Row>) {
     setRows(rs => rs.map((r, i) => (i === k ? { ...r, ...change } : r)));
     setErrors(({ ['line' + k]: _, poLines: __, ...rest }) => rest);
   }
-  function pickIngredient(k: number, id: string) {
-    const g = ingOf(id);
-    setRow(k, g ? rowFor(g) : { ingredientId: id, price: '', qty: '' });
+  // typing in a line's Ingredient box: text that names one of the supplier's ingredients picks it and fills in its unit
+  // price (the ingredient's unit cost); the quantity stays for the user to type. Other text lets the ingredient go.
+  function typeIngredient(k: number, v: string, choices: Ing[]) {
+    const r = rows[k], g = choices.find(i => sameName(i.name, v));
+    if (g) setRow(k, g.id === r.ingredientId ? { name: v } : { name: v, ingredientId: g.id, price: Number(g.price).toFixed(2) });
+    else setRow(k, r.ingredientId && sameName(v, r.name) ? { name: v } : { name: v, ingredientId: '' });
   }
-  // "+ Add item": a line for the supplier's first ingredient that isn't on the PO yet (none left: the button is disabled)
-  const left = mine.filter(i => !rows.some(r => r.ingredientId === i.id));
-  const addRow = () => { if (left.length) setRows([...rows, rowFor(left[0])]); };
+  // "+ Add item": another empty line, while the supplier has an ingredient left for it
+  const canAdd = !!supplierId && rows.length < mine.length;
+  const addRow = () => { if (canAdd) setRows(rs => [...rs, emptyRow()]); };
 
-  // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date
+  // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date.
+  // Lines with nothing in them at all: "Add at least one ingredient".
   function check() {
     const e: Form = {};
-    if (!supplierId) e.poSupplier = 'Choose a supplier';
-    const { rows: lineErrors, all } = checkPoLines(rows, mine.map(i => i.id));
+    if (!supplierId || (!p && !sameName(supText, suppliers.find(s => s.id === supplierId)?.name ?? ''))) e.poSupplier = 'Choose a supplier';
+    const filled = rows.some(hasContent) ? rows : [];
+    const { rows: lineErrors, all } = checkPoLines(filled.map(lineOf), mine.map(i => i.id));
     lineErrors.forEach((x, k) => { if (x) e['line' + k] = x; });
     if (all) e.poLines = all;
+    // the delivery date comes with the supplier: without one, only the supplier is asked for
     const poDate = p ? p.createdAt.slice(0, 10) : todayIso();
-    if (!isRealDate(expected)) e.poExpected = 'Choose the expected delivery date';
-    else if (expected < poDate) e.poExpected = 'Delivery can’t be before the PO date';
+    if (supplierId && !isRealDate(expected)) e.poExpected = 'Choose the expected delivery date';
+    else if (supplierId && expected < poDate) e.poExpected = 'Delivery can’t be before the PO date';
     return e;
   }
 
@@ -527,7 +554,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     setErrors(local);
     if (hasErrors(local)) return;
     setBusy(true);
-    const body = { supplierId, expected, lines: rows };
+    const body = { supplierId, expected, lines: rows.map(lineOf) };
     const r = p ? await send('PUT', `/po/${p.id}`, body) : await send('POST', '/po', body);
     setBusy(false);
     if (!r.ok) return setErrors(r.data.errors ?? { poLines: r.data.error || 'Something went wrong. Try again.' });
@@ -537,7 +564,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
   const total = poTotal(rows.filter(r => r.ingredientId));
   const lineErrorList = rows.map((_, k) => errors['line' + k]).filter(Boolean);
 
-  return (
+  return (<>
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mPoT" style={{ width: 'min(640px,100%)' }}>
       <div className="mh">
         <div><h2 id="mPoT">{p ? `Edit ${p.code}` : 'New purchase order'}</h2>
@@ -547,13 +574,12 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
       <div className="mb">
         <div className="frow">
           <Field id="poSupplier" label="Supplier" error={errors.poSupplier}>
-            {p ? <input className="fld" id="poSupplier" value={p.supplier} disabled /> : suppliers.length ? (
-              <select className="fld" id="poSupplier" value={supplierId} onChange={e => pickSupplier(e.target.value)}>
-                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            ) : <>
-              <select className="fld" id="poSupplier" disabled><option>No suppliers yet</option></select>
-              <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); addSupplier(); }}>Add a supplier first</a></p>
+            {p ? <input className="fld" id="poSupplier" value={p.supplier} disabled /> : <>
+              <Combo id="poSupplier" value={supText} options={suppliers.map(s => ({ label: s.name }))} label="Supplier"
+                placeholder={suppliers.length ? 'Search a supplier…' : 'No suppliers yet'} disabled={!suppliers.length}
+                none="No supplier found" empty="No suppliers yet"
+                set={v => { setSupText(v); setErrors(({ poSupplier: _, ...rest }) => rest); }} touch={commitSupplier} />
+              {!suppliers.length && <p className="micro"><a href="#" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={e => { e.preventDefault(); addSupplier(); }}>Add a supplier first</a></p>}
             </>}
           </Field>
           <Field id="poExpected" label="Expected delivery" error={errors.poExpected}>
@@ -568,14 +594,15 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
           {rows.map((r, k) => {
             const g = ingOf(r.ingredientId);
             const taken = rows.filter((_, i) => i !== k).map(x => x.ingredientId);
+            const choices = mine.filter(i => !taken.includes(i.id));
             return (
               <div key={k}>
                 <div className="poline">
-                  <select className="fld" aria-label="Ingredient" value={r.ingredientId} onChange={e => pickIngredient(k, e.target.value)}
-                    style={errors['line' + k] ? { borderColor: 'var(--red)' } : undefined}>
-                    {mine.filter(i => i.id === r.ingredientId || !taken.includes(i.id)).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-                    {r.ingredientId && !g && <option value={r.ingredientId}>No longer active</option>}
-                  </select>
+                  <Combo id={'poIng' + k} className={errors['line' + k] ? 'bad' : undefined} value={r.name} label="Ingredient"
+                    options={choices.map(i => ({ label: i.name }))} disabled={!supplierId}
+                    placeholder="Search an ingredient…" none="No ingredient found" empty="No other ingredient from this supplier"
+                    set={v => typeIngredient(k, v, choices)}
+                    touch={v => { if (v && !choices.some(i => sameName(i.name, v)) && !(r.ingredientId && sameName(v, r.name))) setErrors(e => ({ ...e, ['line' + k]: 'Choose an ingredient from the list' })); }} />
                   <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder={`Qty${g ? ` (${g.unit})` : ''}`} aria-label="Quantity ordered" value={r.qty} onChange={e => setRow(k, { qty: typed(e.target, true) })} />
                   <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder="RM / unit" aria-label="Unit price (RM)" value={r.price} onChange={e => setRow(k, { price: typed(e.target, true) })} />
                   <span className="amt num">{rm(Number(r.qty) * Number(r.price) || 0)}</span>
@@ -586,9 +613,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
               </div>
             );
           })}
-          {!!supplierId && (
-            <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} disabled={!left.length} onClick={addRow}>+ Add item</button>
-          )}
+          <button type="button" className="btn btn-ghost" style={{ padding: '8px 14px', fontSize: 13 }} disabled={!canAdd} onClick={addRow}>+ Add item</button>
           <p className="ferr" style={errors.poLines ? { display: 'block' } : undefined}>{errors.poLines}</p>
         </div>
 
@@ -604,7 +629,8 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
         </div>
       </div>
     </div>
-  );
+    {change.asking}
+  </>);
 }
 
 // ---------- the PO as an A4 paper, with approve / reject for the business owner ----------

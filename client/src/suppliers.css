@@ -401,6 +401,8 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .stbadge.canc{color:var(--ink3);background:var(--chip);border:1px solid var(--stroke)}
 .poline{display:grid;grid-template-columns:1fr 110px 110px 96px 30px;gap:8px;align-items:center;margin-bottom:8px}
 .poline .amt{font-size:13px;font-weight:600;text-align:right}
+/* a line whose ingredient box has an error */
+.poline .combo.bad .fld{border-color:var(--red)}
 .working{font-size:11px;color:var(--ink3);margin:-4px 0 8px}
 /* added: the method behind a suggested quantity ("ARIMA forecast", "Weekday average", "Standard rule"), a small grey label */
 .mlabel{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;background:var(--chip);color:var(--ink3);font-size:9px;font-weight:600;line-height:1.5;vertical-align:1px;white-space:nowrap}
