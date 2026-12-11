@@ -53,8 +53,9 @@ below describe the app as built.
   Cashier or Kitchen). The business owner creates every staff account. Business owner and
   administrators sign in with email + password + 6-digit emailed passcode (or Google); general
   staff pick their name and enter a 6-digit PIN on a device enrolled with the company code.
-  General staff see Dashboard, Ingredients (daily stock work), Menu (view), Orders (view and
-  complete) and Profile. Never use the word "manager"; say business owner or Administrator.
+  General staff see Dashboard, Ingredients (daily stock work: deliveries by hand, wastage, stock counts), Menu (view), Orders (view and
+  complete), Suppliers (a look-up directory only: no purchase orders, prices or audit trail) and Profile. Never use the word
+  "manager"; say business owner or Administrator.
 - Multi-tenant by company: registering creates a company + company code (YEO-####), used to
   enrol a device for general staff sign-in.
 - Orders come in from the till through the sales feed (the order_intake table; see
@@ -65,11 +66,18 @@ below describe the app as built.
 - Every input applies 7 validation checks where sensible: format, existence (DB lookup),
   null, data type, size (char count), limit (single bound), range (two bounds).
   Error messages red, success messages green — copy them from the mocks.
-- Audit trail per module: who did Add / Edit / Delete, with old and new values, newest first.
+- Audit trail per module: who did Add / Edit / Delete, with old and new values, newest first. Only the business owner and
+  administrators can open it.
 - Purchase order flow: low stock → automatic draft (one per supplier), or a draft made by
   hand → submitted → business owner approves or rejects (reason required) → Approved →
-  Received (quantity and expiry per line). Cancel with a reason any time before anything on the PO is received.
-  PDF view of each PO.
+  Received (quantity and expiry per line, once per line, from the Suppliers page or the ingredient's Update stock).
+  Only an administrator makes, edits and submits purchase orders; only the business owner approves or rejects them.
+  Cancel with a reason any time before anything on the PO is received. PDF view of each PO.
+- Suggested order quantities come from a usage forecast per ingredient (server/forecast.ts, shared/forecast.ts), worked out in the
+  nightly job: under 14 days of usage history the standard rule (twice the minimum, less the stock), 14 to 119 days the weekday
+  average, 120 days or more a seasonal ARIMA that is kept only when it beats the weekday average. The quantity is the forecast over
+  the supplier's lead time plus 7 days, plus a safety buffer, less the stock, and never less than the standard rule. The Suppliers
+  page shows the working and the method beside each suggestion. A request never waits for ARIMA.
 - Reports: the system files weekly, monthly and yearly reports at 12:00 AM after each period
   ends; the business owner also generates date range reports and adds remarks. Each report has
   an AI trend insight (Groq, advisory only; a template when Groq doesn't answer) and charts:
