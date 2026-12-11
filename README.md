@@ -121,7 +121,9 @@ The sign-in expires after some hours. When a script says the CLI is not logged i
 8. Windows/PowerShell notes for tool shells on the owner's PC: a terminal opened before a tool was installed has a stale
    PATH (the deploy scripts refresh it themselves); set `PYTHONUTF8=1` before calling the AWS CLI (otherwise it crashes
    printing non-ASCII text); pass JSON to the AWS CLI with `file://` instead of inline quotes; keep `.ps1` files ASCII-only
-   (Windows PowerShell 5.1 misreads UTF-8 without a BOM); PowerShell script execution is disabled on that PC, so run scripts
+   (Windows PowerShell 5.1 misreads UTF-8 without a BOM); do not pipe a program's binary output into another program
+   (`curl.exe … | node`): Windows PowerShell 5.1 re-encodes the bytes, so a file hash comes out wrong, while `curl.exe -o file`
+   is safe; PowerShell script execution is disabled on that PC, so run scripts
    with `powershell -ExecutionPolicy Bypass -File ...` (the npm scripts already do).
 
 ## 2. What the app does
@@ -133,16 +135,16 @@ device (a till or tablet) so general staff can sign in on it.
 |---|---|
 | Sign in / register | The business owner registers (name, email, password twice, then the company) with a 6-digit passcode sent by email, or with Google. The business owner and administrators sign in with email + password + passcode, or Google. General staff pick their name and enter their PIN on an enrolled device. Forgot password by emailed passcode. 3 wrong passwords lock the business owner for 15 minutes, or set an administrator / general staff account to Locked until the business owner unlocks it. **Without SMTP settings no email is sent and the passcode is shown on screen** (for testing). |
 | Dashboard | One per role: stock health, running out, expiring, orders to complete, unavailable dishes; the business owner and administrators also see stock value, purchase orders, deliveries, the sales chart, activity and an insight |
-| Ingredients | Categories and storage locations (the company's own lists, also managed from inside the Add ingredient form), register with expiry status, batches, receive a delivery, record wastage per batch with a reason, stock count with a correction, movement history, archive / restore / delete, alerts, audit trail |
+| Ingredients | Categories and storage locations (the company's own lists, also managed from inside the Add ingredient form), register with expiry status, batches, receive a delivery (by hand, or a line of an approved purchase order with Receive now), record wastage per batch with a reason, stock count with a correction, movement history, archive / restore / delete, alerts, audit trail |
 | Menu | Menu items with recipes (unit conversion), categories, automatic availability, ingredient breakdown with stock on hand, archive / restore / delete, audit trail. A recipe ingredient that is not in the register yet can be added from the Add menu item popup: the Ingredients page's form opens over it with the typed name, and the new ingredient goes straight into the recipe line |
 | Orders | Taken in from the till through the sales feed (`order_intake`, checked every 10 seconds; try `sql/sample_orders.sql` or Orders → Sales feed → Send sample orders). Statuses Processing / Completed / Edited / Voided / Archived. Ingredients are deducted when the order is taken in; edit and void (with a reason) put them back as the rules say. Daily sales record. |
-| Suppliers | Low stock with automatic draft purchase orders (one per supplier), manual purchase orders, submit → business owner approves or rejects → receive per line with expiry dates, cancel with a reason, PDF view, supplier directory with archive / restore, audit trail |
+| Suppliers | Low stock with automatic draft purchase orders (one per supplier) whose quantities come from a nightly usage forecast per ingredient (the working and the method show beside each suggestion), manual purchase orders; only an administrator makes, edits and submits them → the business owner approves or rejects → receive per line with expiry dates (once per line, here or from the ingredient's Update stock), cancel with a reason until anything on the order is received, PDF view, supplier directory with archive / restore, audit trail. General staff see the directory only, to look suppliers up |
 | Reports | Analytics page; weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; PDF; Groq trend insight with a template fallback |
 | Staff, Profile, Bell | The business owner manages administrators and general staff; every role has a profile; the business owner edits the company and can close the company account; notification bell |
 
 Roles: **Business owner**, **Administrator**, **general staff** (a position such as Cashier or Kitchen; sign in with a 6-digit PIN).
 Never use the word "manager".
-Every module keeps an audit trail (who did Add / Edit / Delete, newest first). Every input is validated (format, existence, null,
+Every module keeps an audit trail (who did Add / Edit / Delete, newest first; only the business owner and administrators can open it). Every input is validated (format, existence, null,
 type, size, limit, range) with the same rules in the browser and the API (`shared/`).
 Popups are solid (nothing behind them shows through). A popup opened from inside a popup, such as Manage categories from the
 Add ingredient form, opens over it and keeps what was typed; Escape or a click outside closes only the top one.
@@ -156,8 +158,9 @@ sessions stored in MySQL (`express-session` + `express-mysql-session`). The serv
 client/            React single-page app (client/src/*.tsx, CSS per page); built into client/dist
 server/            Express API: index.ts (entry), db.ts, env.ts, roles.ts, auth.ts, mail.ts, google.ts, staff.ts,
                    profile.ts, ingredients.ts, stock.ts, menu.ts, availability.ts, orders.ts, intake.ts (sales feed),
-                   sales.ts, suppliers.ts, drafts.ts, reports.ts, insight.ts (Groq), dashboard.ts, notify.ts,
-                   nightly.ts, common.ts, audit.ts, reset.ts (db:reset), import.ts (db:import)
+                   sales.ts, suppliers.ts, receive.ts (receiving purchase order lines), drafts.ts, forecast.ts (usage forecast),
+                   reports.ts, insight.ts (Groq), dashboard.ts, notify.ts, nightly.ts, common.ts, audit.ts,
+                   reset.ts (db:reset), import.ts (db:import)
 shared/            Validation rules and constants used by both browser and API (schemas.ts, validate.ts, codes.ts, …)
 schema.sql         The whole database (19 tables, see section 6), run on every server start
 sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed
@@ -220,12 +223,14 @@ In the cloud every setting comes from **SSM Parameter Store** (`/yeo/NAME` → `
 
 - `schema.sql` is executed on **every** server start with `CREATE … IF NOT EXISTS`: **19 tables**. They are the 15 data-dictionary
   tables, the shared `Category` list (ingredient categories, menu categories and storage locations, each company's own), and three
-  technical tables: `order_intake` (the till's sales feed), `notifications` (the bell) and `sessions` (sign-in). 110 CHECK
+  technical tables: `order_intake` (the till's sales feed), `notifications` (the bell) and `sessions` (sign-in). 111 CHECK
   constraints, no triggers, procedures or events. Quantities are `DECIMAL(10,3)`, money `DECIMAL(10,2)`.
 - **Changing an existing table is not automatic** (`IF NOT EXISTS` skips it). Write a one-off `.sql` file (for example
   `ALTER TABLE … ADD COLUMN …`), keep `schema.sql` in step with it, and apply it:
   locally with `npm run db:import`, in the cloud with `npm run deploy -- -Sql my-change.sql` (section 8).
   The cloud app user has `ALTER`, `CREATE`, `INDEX`, `REFERENCES` and data rights on its own schema, but **no `DROP`**.
+  The one exception is built into the start-up: `setupDatabase()` in `server/db.ts` lower-cases any supplier email written in capitals and adds
+  the `su_email_lower` CHECK to `Supplier` when it is missing (added in `f6c7dd0`; `schema.sql` has the rule for a new database).
 - **Rebuilding the cloud database** (a schema change `ALTER` can't express; **deletes every row**, ask the owner first). This was done
   once, on 2026-12-10, for the checklist build:
   1. Snapshot: `aws rds create-db-snapshot --db-instance-identifier yeo-inventory-db --db-snapshot-identifier before-my-rebuild`, and wait
@@ -320,6 +325,37 @@ The site restarts for a few seconds during a deployment.
   rebuilding the instance (section 12), or reinstalling the tarball on the running server by hand.
 
 On Linux or macOS use PowerShell 7: `pwsh deploy/deploy.ps1 -DryRun`.
+
+### Check that the latest commit is live
+
+Read-only; it changes nothing. Compare the newest commit on GitHub with the one the server runs:
+
+```powershell
+git fetch origin ; git rev-parse --short origin/main      # the newest commit on GitHub
+npm run deploy -- -Status                                  # its "commit :" line is what the server runs: the same hash
+```
+
+`-Status` also prints `service : active` and `health : HTTP 200`. Every deployment rebuilds `client/dist` and restarts the service, and one
+process serves both the pages and the API, so the same commit means the same code in the browser. CloudFront never caches the page itself
+(only the hashed files under `/assets/`), so a new deployment shows on the next page load. `node deploy/check.mjs <site URL>` is the quick health check of the
+public address. If GitHub is ahead of the server, see what lies in between: `git diff --stat <server commit> origin/main`. When only documents differ
+(`*.md`, `docs/`), there is nothing to deploy.
+
+The database has no version number, so check that it matches `schema.sql` instead. This is what catches a table that was changed in
+`schema.sql` without its one-off `ALTER` file, because the start-up only creates what is missing (section 6). Count what `schema.sql` defines,
+then ask the database (through `npm run db:tunnel`, section 9) and compare:
+
+```powershell
+(Select-String -Path schema.sql -Pattern '^\s*CREATE TABLE').Count ; (Select-String -Path schema.sql -Pattern 'CONSTRAINT\s+\w+\s+CHECK').Count   # 19 and 111 at 153d74a
+```
+
+```sql
+SELECT COUNT(*) FROM information_schema.TABLES            WHERE TABLE_SCHEMA = 'yeo_inventory' AND TABLE_TYPE = 'BASE TABLE';   -- tables
+SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = 'yeo_inventory';                             -- CHECK constraints
+```
+
+The fuller comparison of 2026-12-11 (columns, indexes and foreign keys too) is in
+[DEPLOYMENT.md](DEPLOYMENT.md#check-of-2026-12-11-the-latest-code-is-live).
 
 ## 9. Connect to the database with DBeaver
 
@@ -417,10 +453,16 @@ aws ssm get-parameter --name /yeo/DB_PASSWORD --with-decryption --query Paramete
 
 ## 10. Operating the cloud environment
 
-- **What is running?** `npm run deploy -- -Status`.
+- **What is running?** `npm run deploy -- -Status` (its `commit :` line is the commit the server runs; compare it with GitHub as in
+  [section 8](#check-that-the-latest-commit-is-live)).
 - **Settings and secrets:** SSM Parameter Store `/yeo/*` (read one: `aws ssm get-parameter --name /yeo/DB_USER --with-decryption --query Parameter.Value --output text`).
   Changing a value takes effect on the next `npm run deploy`. Never paste secrets into chat, issues or commits.
 - **Run a command on the server** (no SSH): AWS Systems Manager Run Command, document `AWS-RunShellScript`, target the instance tagged `Name=yeo-app`.
+- **What was run on the server, and when?** Every deployment and status check is an SSM command (comment `yeo deploy <commit>` or `yeo status`):
+  `aws ssm list-commands --max-results 20 --query "Commands[].[RequestedDateTime,Comment,Status,CommandId]" --output text`. Leave out `--instance-id`:
+  with it and a small `--max-results` the list came back incomplete on 2026-12-11. How one command ended:
+  `aws ssm get-command-invocation --command-id <id> --instance-id <id> --query "[Status,StatusDetails,ResponseCode]"`. The server also keeps its own record in
+  `/var/log/yeo-deploy.log` (a `== <time> deploy <commit> (currently <commit>)` line per deployment).
 - **Pause to save credit** (the service starts by itself again; RDS restarts by itself after 7 days if left stopped):
 
 ```powershell
@@ -429,7 +471,9 @@ aws ec2 stop-instances --instance-ids $IID ; aws rds stop-db-instance --db-insta
 # later:  aws rds start-db-instance --db-instance-identifier yeo-inventory-db  ;  aws ec2 start-instances --instance-ids <id>
 ```
 
-- **Nightly reports** run inside the server process at midnight. A paused server skips that night; the reports are not back-filled.
+- **The night's work** (alerts, each ingredient's usage forecast, automatic draft purchase orders, and the weekly, monthly and yearly reports) runs inside
+  the server process just after midnight and once at every start, so also after each deployment. A paused server skips that night; the next start
+  does the work, and the reports catch up on any period they missed (the last 8 weeks, 12 months and 2 years).
 - **Google sign-in:** create an OAuth client (Web application) in Google Cloud Console, add the site URL as an authorised JavaScript
   origin, put the two values into SSM (`/yeo/GOOGLE_CLIENT_ID`, `/yeo/GOOGLE_CLIENT_SECRET`), then `npm run deploy`.
 - **Email (passcodes):** put the mail server into SSM: `/yeo/SMTP_HOST` (for Gmail `smtp.gmail.com`), `/yeo/SMTP_PORT` (465),
@@ -448,6 +492,7 @@ aws ec2 stop-instances --instance-ids $IID ; aws rds stop-db-instance --db-insta
 | Deploy: "not on GitHub" | Push first (`git push origin main`) or add `-Push`. |
 | Deploy: AWS CLI not logged in / access denied | `aws login`, then retry. |
 | Deploy: "not reachable through SSM" | The instance is stopped or was just started; wait a minute. |
+| Deploy ends with `FAILED (server exit code -1)` and no `[server]` lines, or `-Status` prints nothing | SSM could not start the command on the server: its `StatusDetails` is `AccessDenied` and it has no start time (seen four times on 2026-12-11; cause not found). Nothing ran, so nothing changed. Run `npm run deploy -- -Status`, and deploy again if it still shows the old commit. How to read a command's outcome: section 10. |
 | Server log: `ETIMEDOUT`/`ECONNREFUSED` to the database | RDS is stopped (or its security group changed). `aws rds start-db-instance --db-instance-identifier yeo-inventory-db`. |
 | `Table '…' doesn't exist` on the cloud database | The database was created without `lower_case_table_names=1`, or a Windows dump was loaded into it (section 6). |
 | HTTP 500 right after turning on `require_secure_transport` / `REQUIRE SSL` | The session store ignores the `ssl` setting and connects without TLS. Fix `server/index.ts` first (section 13) or leave TLS enforcement off. |

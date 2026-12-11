@@ -400,13 +400,15 @@ The table under Role access above was the proposal. Where the checklist names a 
 | Ingredients | Everything | Everything | Record deliveries, wastage and stock counts |
 | Menu | Everything | Everything | View |
 | Orders | View, complete, edit, void, archive, sales feed | Same as the business owner | View and complete |
-| Suppliers and purchase orders | Everything, and alone approves or rejects | Everything except approve and reject | No access |
+| Suppliers and purchase orders | Everything except make, edit and submit a purchase order; alone approves or rejects | Everything except approve and reject; alone makes, edits and submits | The supplier directory only, to look suppliers up (no purchase orders, prices or audit trail) |
 | Reports | View, date range reports, remarks | View | No access |
+| Audit trails | Yes | Yes | No |
 | Staff, company | Yes | No | No |
 | Own profile and password or PIN | Yes | Yes | Yes |
 
 The three assumptions were settled by the approval: remarks are owner-only; general staff keep the daily stock work in
-Ingredients and view the Menu; general staff may complete orders.
+Ingredients and view the Menu; general staff may complete orders. The Suppliers and Audit trails rows were tightened on the evening of
+2026-12-10 (`c9bb8c8`, `a060f68`, `6ee0fb4`; see the second round below).
 
 ### After the build (2026-12-10)
 
@@ -438,6 +440,25 @@ kept), now matches `schema.sql` and the rules the API enforces:
   with a password or PIN written as "••••". A locked administrator is also unlocked by a password reset by email, and a
   general staff PIN reset alone does not unlock the account.
 
+### After the build, second round (2026-12-10 evening to 2026-12-11)
+
+The 49 commits after `d48458f` went live together on 2026-12-11 at 08:27 (Malaysia time) as `153d74a`, and the live site was checked the same
+morning ([DEPLOYMENT.md](DEPLOYMENT.md#check-of-2026-12-11-the-latest-code-is-live)). 43 of them change the app (`8e54cf1`, 21:42 on 2026-12-10,
+to `153d74a`, 00:04 on 2026-12-11) and are grouped below; the other 6 are documents. Many come from a change list: its item numbers (A1, A3, A4, D, FC1 to
+FC6) are in the commit messages, and the list itself is not in this repository.
+
+| Commits | Change |
+| --- | --- |
+| `801902b`, `66f3cd1`, `10cb5a3` | **Usage forecast (FC1 to FC6).** Each active ingredient gets a usage forecast, worked out in the nightly job and kept for 24 hours: the standard rule (twice the minimum, less the stock) under 14 days of usage history, a weekday average from 14 to 119 days, and from 120 days a seasonal ARIMA (the `arima` package), kept only when it beats the weekday average by at least 5 % on the last 28 days. A suggested line is the forecast over the supplier's lead time plus 7 days, plus a safety buffer, less the stock, and never less than the standard rule. The system's draft purchase orders and the Suppliers page use the same quantity, and the page shows the working and the method. No request waits for ARIMA |
+| `c9bb8c8`, `a060f68`, `6ee0fb4`, `80c983e` | **Roles.** Only an administrator makes, edits and submits purchase orders; the business owner reviews them (approves or rejects). General staff get the Suppliers tab as a look-up directory and never see purchase orders. Audit trails answer only the business owner and administrators. `80c983e` fixes a route order that had refused every Update stock save by general staff |
+| `7b319c2`, `bc3c206`, `16c0b45`, `153d74a` | **Receiving purchase orders.** One function (`server/receive.ts`) serves the Suppliers page and the ingredient's Update stock ("Receive now" cards, business owner and administrators only). Each line is received once, the order shows "1 of 3 items received", and a received line no longer counts as on order. A partly received purchase order can no longer be cancelled: the rest is received instead, with 0 for what did not come |
+| `f6c7dd0` | **Database.** Supplier emails are kept in lower case by the database too (the CHECK `su_email_lower`; 111 CHECK constraints in all). A database made before this gets the rule when the service starts, after its old emails are lower-cased (`setupDatabase()`), so no SQL file is needed |
+| `649326a`, `53fc2f1`, `eb22fbc`, `8287032` | **Audit trail.** Wastage, stock counts and deliveries now appear in it; the Ingredients and Menu audit trails open as full pages like Suppliers, and the cards use the full width |
+| `8ef1960`, `10b5cbf`, `8872d30`, `6525dd7`, `b5ecef6` | **Text rules, in the browser and on the server (A1).** One space between words and none at the ends ("  Ah   Huat  " is saved as "Ah Huat"), duplicate names compared after cleaning, phone numbers drop spaces and dashes and count digits only, the supplier email shows in lower case, lead time takes two digits, and clearer supplier name and contact messages without the hidden 100 character cut |
+| `11babc5`, `b10c7eb`, `d32aeb7`, `f9803df`, `597253b`, `48eef38`, `8e54cf1` | **Messages.** Quantity, price and cost boxes accept typed text, so letters get the right message instead of "is required"; the last red toasts now show under their field (A3); wastage has one message and starts on the batch that expires first; Manage categories and locations show errors under the row and keep a refused rename; no false "already exists" after a successful save (A4) |
+| `185f72d`, `fc95083`, `c1d1d3e`, `498cd32`, `d60b433` | **Inputs.** A form with unsaved changes asks "Discard your changes?"; Category, Supplier and Storage location are search boxes (`Combo`); one `DatePicker` for the twelve date boxes (dd/mm/yyyy); every dropdown opens on a real value (D) |
+| `6f1c889`, `bf47d19`, `e3c6f21`, `003d2e8`, `ffa3d25`, `8bf2576`, `86f9d3a`, `d213240`, `8212b45`, `14882bd` | **Wording and layout.** "Inventory" instead of "register" in the ingredient texts; internal IDs hidden on the Suppliers and Ingredients pages; batches shown as "Batch #n" per ingredient with used-up ones hidden; no picture placeholder on menu cards; the grey sentence under a page title stays on one row; chart hours read 8am, 10am, 12pm; more space under the password rules; a circular arrow on Restore supplier; "Manage categories" on its own row |
+
 ## Still open (2026-12-10)
 
 - **Email:** the SMTP settings (for example a Gmail address and app password) are not set. Until they are, the passcode is
@@ -447,3 +468,6 @@ kept), now matches `schema.sql` and the rules the API enforces:
 - **Mock-ups:** `design/` still shows what the checklist replaced (the availability toggle, the record order form, the
   status `Amended`). The checklist wins (CLAUDE.md).
 - **Snapshot:** `before-checklist-2026-12-10` can be deleted once it is no longer wanted (it costs a little storage).
+
+Rechecked against the live environment on 2026-12-11: the first three items are unchanged (SSM Parameter Store still holds no `SMTP_*` or Google
+settings, the service log still says "no SMTP settings", and `GROQ_API_KEY` was last changed on 2026-12-10 at 01:31). The snapshot was not looked at.

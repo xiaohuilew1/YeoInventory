@@ -1,6 +1,6 @@
 # Yeo Inventory: AWS deployment background (investigation, decisions, evidence)
 
-Prepared 2026-12-09 while the first AWS deployment was made; added to the repository on 2026-12-10.
+Prepared 2026-12-09 while the first AWS deployment was made; added to the repository on 2026-12-10; the deployment record was brought up to date on 2026-12-11.
 
 > **What this is.** The reasoning behind the AWS setup: what was checked, which options were weighed, what the AWS account allows,
 > what testing turned up, and which hardening steps are still optional. It is a record, not the operating manual.
@@ -51,7 +51,38 @@ repository; the database held no business data, only 9 sign-in sessions. Then, t
 (SecureString) and `GROQ_MODEL` were added to SSM, and `main` was pushed and deployed with `npm run deploy`: commit `49c4545` replaced
 `fea1a91`, which the server had run since it was built. `deploy/check.mjs` was updated for the new sign-up form. The end-to-end smoke test
 then passed against the live site, and the database was rebuilt empty again so the site starts clean. The fixes made later that day were
-deployed the same way, up to `2b0a111` (list in [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md#after-the-build-2026-12-10)).
+deployed the same way (`c6fa13b`, `c052179`, `2b0a111` and, at 02:57, `d48458f`; list in
+[FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md#after-the-build-2026-12-10)).
+
+**2026-12-11: the evening's changes went live.** The 49 commits after `d48458f` (43 change the app, 6 are documents; list in
+[FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md#after-the-build-second-round-2026-12-10-evening-to-2026-12-11)) were deployed together with
+`npm run deploy` at 08:27 Malaysia time: `153d74a` replaced `d48458f` (11 seconds on the server; `npm ci` installed the new `arima` package).
+No SQL file was needed: when the service started, `setupDatabase()` lower-cased the supplier emails and added the new `su_email_lower` CHECK to
+the existing `Supplier` table by itself ([README section 6](README.md#6-database)). The server's own record of deployments,
+`/var/log/yeo-deploy.log`, shows the same sequence: `49c4545`, `c6fa13b`, `c052179`, `2b0a111` and `d48458f` on 2026-12-10, then `153d74a`
+(Malaysia time; the log itself is in UTC).
+
+### Check of 2026-12-11: the latest code is live
+
+Made between 10:05 and 10:10 Malaysia time and read-only: AWS describe calls, four SSM Run Command scripts that only read (they are in the SSM history
+with the comment `verify … (read-only, no changes)`; they were throw-aways and are not kept in the repository) and ordinary HTTPS requests.
+To repeat it by hand, see [README section 8](README.md#check-that-the-latest-commit-is-live).
+
+| What | Found |
+|---|---|
+| GitHub | `main` is `153d74a80d9c…`, "A partly received purchase order can no longer be cancelled" (2026-12-11 00:04). The only other branch, `feature/checklist` (`49c4545`), is already contained in `main` |
+| Server code | `/opt/yeo` is checked out at that exact commit with a clean working tree. `schema.sql`, `package-lock.json`, `server/db.ts` and `server/suppliers.ts` have the same SHA-256 as the same files in the commit; `server/forecast.ts` and the `arima` package are there |
+| Service | `yeo-inventory` is active since 08:27:30, after the checkout (08:27:25) and the build; no restart since, and enabled at boot. `/api/auth/google/config` answers HTTP 200. The journal has no failure lines since the start, and the nightly run that every start performs (forecasts included) logged none. Node v26.15.0 |
+| Public site | CloudFront answers the page with `Cache-Control: no-cache`, and it refers to `index-CBTvJZ_n.js` and `index-C83NJOas.css`. Decompressed, both have the same SHA-256 as the files the server built, and the bundle holds the forecast wording added in `10cb5a3`. `http://` redirects (301) to `https://`; the API answers 200 |
+| Database | `yeo-inventory-db` is available and private: MySQL 8.4.13, `lower_case_table_names=1`, time zone `Asia/Singapore`. Read as `yeo_app` (SELECTs on `information_schema`, session set to read only) and compared with `schema.sql` of `153d74a`: 19 tables, 164 columns, 111 CHECK constraints, 39 indexes and 29 foreign key columns, **no difference**. `su_email_lower` is present, and the newest table creation time in the database is 08:27:32, during the start-up of the service |
+| Settings | SSM Parameter Store holds the seven `/yeo/*` parameters (only names and change dates were read, never a value). There are still no `SMTP_*` or Google settings, and `GROQ_API_KEY` is unchanged since 2026-12-10 01:31 |
+
+**Four failed attempts (2026-12-11).** SSM recorded the deploys of `153d74a` sent at 00:25 and 08:24, and the status checks sent at 00:26 and 00:31, as `Failed`
+with the detail `AccessDenied`, no start time and response code -1: they never reached the server, so nothing changed (its deploy log and git
+reflog show `d48458f` until 08:27). CloudTrail shows that all six commands of that day, these four and the two that worked (deploy 08:27,
+status 08:28), were sent by the same login, and that the API refused none of them. The cause was not found; trying again was enough. As
+`deploy.ps1` is written, such a failure ends with `FAILED (server exit code -1)` and no `[server]` lines, and `-Status` prints nothing
+([README section 11](README.md#11-troubleshooting)).
 
 ---
 
@@ -77,9 +108,12 @@ deployed the same way, up to `2b0a111` (list in [FEATURE_GAP_ANALYSIS.md](FEATUR
 
 - One Node process serves the built React app (`client/dist`) and `/api` on the **same origin**; the API listens on `PORT`.
 - MySQL holds data **and sessions** (`express-mysql-session`, table `sessions`). `schema.sql` (17 tables, 108 CHECK constraints,
-  no triggers/procedures/events/DEFINER) runs on every start and only creates what is missing.
+  no triggers/procedures/events/DEFINER) runs on every start and only creates what is missing. *(As of 2026-12-09. It is now 19 tables
+  and 111 CHECK constraints, and the start also adds the one `su_email_lower` CHECK to an older `Supplier` table: [README section 6](README.md#6-database).)*
 - A midnight job runs **inside the process** (`scheduleMidnight`): run exactly one always-on instance; Lambda and scale-to-zero
-  are unsuitable. A stopped instance skips that night's reports (they are not back-filled).
+  are unsuitable. A stopped instance skips that night's reports (they are not back-filled). *(As of 2026-12-09. The job is now `scheduleNightly`
+  in `server/nightly.ts`, it also runs once at every start, and the reports catch up on the periods they missed:
+  [README section 10](README.md#10-operating-the-cloud-environment).)*
 - `NODE_ENV=production` requires `SESSION_SECRET`, issues a `Secure` cookie, turns DB TLS on by default and sets `TZ=Asia/Kuala_Lumpur`.
 - Outbound internet is needed only for Google sign-in. The registration/e-mail "code" is a stub (any 6 digits except 000000),
   so anyone who can reach a public URL can register a company.
@@ -284,3 +318,5 @@ There is no deletion protection, so no extra step is needed. The CloudFront disa
 - Checklist build (2026-12-10): `typecheck` and `build` clean; the 62-check API smoke test passed locally and against the live site;
   `deploy/check.mjs` passed after every deployment. Groq was called from the server (HTTP 200), and the stored report insights were read
   back to confirm they came from Groq, not the template. That check found the empty-answer problem fixed in `6215eeb`.
+- Check of the live environment (2026-12-11): read-only, as in the table of the deployment record above. The server runs `main` (`153d74a`), the
+  public bundle is byte-identical to the server's build, and the RDS schema equals `schema.sql`.
