@@ -425,8 +425,7 @@ export default function Ingredients({ me }: { me: User }) {
 
       {/* modals */}
       <div className={'overlay' + (modal.shown ? ' open' : '')} hidden={!modal.name} onClick={e => { if (e.target === e.currentTarget) modal.leave(); }}>
-        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast}
-          category={filter.cat !== 'all' ? filter.cat : ''} />}
+        {modal.name === 'add' && <IngredientModal data={data} editing={target} close={modal.close} guard={modal.guard} saved={msg => saved(msg, 900)} reload={load} toast={toast} />}
         {modal.name === 'adj' && target && <StockModal g={ingredients.find(g => g.id === target.id) ?? target} close={modal.close} saved={saved} reload={load} />}
         {modal.name === 'cats' && (
           <ListModal base="/api/ingredients" path="/categories" noun="category" list={data.categories} close={modal.close} reload={load} toast={toast}
@@ -498,22 +497,21 @@ const ADD_FIELDS = ['aName', 'aCat', 'aUnit', 'aQty', 'aExp', 'aMin', 'aCost', '
 const allTouched = () => Object.fromEntries(ADD_FIELDS.map(k => [k, true]));
 
 // Also used over the Menu page's menu item popup (name: the ingredient typed there; keepPage: links that would
-// leave the page open in a new tab instead, so nothing typed in the popup underneath is lost; category: the category the
-// list is filtered by, if it is). Manage categories / locations open over this form, which keeps what was typed.
+// leave the page open in a new tab instead, so nothing typed in the popup underneath is lost). Manage categories /
+// locations open over this form, which keeps what was typed.
 // guard: the modal's (useModal), so its Escape key and a click outside ask before unsaved changes are lost.
-export function IngredientModal({ data, editing, close, guard, saved, reload, toast, name = '', keepPage = false, category = '' }: {
+export function IngredientModal({ data, editing, close, guard, saved, reload, toast, name = '', keepPage = false }: {
   data: Data; editing: Ingredient | null; close: () => void; guard?: Guard; saved: (msg: string, added?: AddedIngredient) => void;
-  reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean; category?: string;
+  reload: () => Promise<void>; toast: Toast; name?: string; keepPage?: boolean;
 }) {
   const g = editing;
   const lists = useModal<'cats' | 'locs'>();
-  // how the form opened: a new ingredient starts with the first category, active supplier and location A to Z (the
-  // category the list is filtered by, when it is); leaving asks first once anything differs from it
-  const first = (l: { name: string }[]) => l[0]?.name ?? '';
+  // how the form opened: a new ingredient starts with nothing chosen (empty Category, Unit, Supplier and Storage
+  // location boxes, whatever the list is filtered by); leaving asks first once anything differs from it
   const [start] = useState<Form>(() => ({
-    aName: g?.name ?? name, aCat: g?.category ?? (data.categories.some(c => c.name === category) ? category : first(data.categories)),
+    aName: g?.name ?? name, aCat: g?.category ?? '',
     aUnit: g?.unit ?? '', aQty: '', aExp: '', aMin: g ? String(g.min) : '', aCost: g ? g.cost.toFixed(2) : '',
-    aSup: g?.supplier ?? first(data.suppliers), aLoc: g?.location ?? first(data.locations),
+    aSup: g?.supplier ?? '', aLoc: g?.location ?? '',
   }));
   const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>(g ? allTouched() : {});
@@ -553,11 +551,6 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
 
   // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
   const { leave, asking } = useLeave(!state && changed(cleanIngredient(start), cleanIngredient(f)), close, guard);
-
-  // the company's first category or location, added from this form, is chosen for the user
-  const catCount = data.categories.length, locCount = data.locations.length;
-  useEffect(() => { if (catCount === 1 && !f.aCat) set('aCat', data.categories[0].name); }, [catCount]);
-  useEffect(() => { if (locCount === 1 && !f.aLoc) set('aLoc', data.locations[0].name); }, [locCount]);
 
   // save: clean and check everything, then add or update through the API
   async function submit(e: FormEvent) {
