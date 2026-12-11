@@ -942,12 +942,13 @@ function CancelModal({ po, close, done }: { po: Po; close: () => void; done: (ti
 function SupplierModal({ editing, suppliers, close, guard, saved }:
   { editing: Supplier | null; suppliers: Supplier[]; close: () => void; guard: Guard; saved: (message: string) => void }) {
   const s = editing;
-  // how the form opened: leaving asks first once anything differs from it
+  // how the form opened: leaving asks first once anything differs from it. Payment terms start empty on Add (nothing
+  // is chosen for the user); the lead time box is a number, not a list, and still starts at 3 days.
   const [start] = useState<Form>(() => ({
     supName: s?.name ?? '', supContact: s?.contact ?? '', supEmail: s?.email ?? '',
     // the saved +60… number is split back into its country and the number
     supCountry: s ? splitPhone(s.phone).iso : 'MY', supPhone: s ? splitPhone(s.phone).national : '',
-    supLead: s ? String(s.leadTime) : '3', supTerms: s?.terms ?? 'Net 30',
+    supLead: s ? String(s.leadTime) : '3', supTerms: s?.terms ?? '',
   }));
   const [f, setF] = useState<Form>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -1017,7 +1018,9 @@ function SupplierModal({ editing, suppliers, close, guard, saved }:
               onChange={e => set('supLead', leadDigits(e.target.value))} onPaste={pasteLead} onBlur={() => leaveBox('supLead')} />
           </Field>
           <Field id="supTerms" label="Payment terms" error={err('supTerms')}>
-            <select className="fld" id="supTerms" value={f.supTerms} onChange={e => set('supTerms', e.target.value)}>{paymentTerms.map(t => <option key={t}>{t}</option>)}</select>
+            <Combo id="supTerms" value={f.supTerms} options={paymentTerms.map(t => ({ label: t }))} label="Payment terms"
+              placeholder="Search payment terms…" none="No payment terms found" empty="No payment terms found"
+              set={v => set('supTerms', v)} touch={() => touch('supTerms')} />
           </Field>
         </div>
         <div className="mfoot">
