@@ -290,8 +290,10 @@ tr.catrow .catcnt{font-weight:600;color:var(--ink3)}
 .overlay.open{background:rgba(10,11,14,.3);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .modal{width:min(480px,100%);max-height:calc(100svh - 64px);overflow:auto;background:#f2f3f6;border:1px solid var(--pborder);border-radius:20px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow2);opacity:0;transform:scale(.95) translateY(16px);transition:opacity .3s ease,transform .3s cubic-bezier(.32,.72,0,1)}
 .overlay.open .modal{opacity:1;transform:none}
-/* a popup over the open popup (categories or locations over the ingredient form) */
-.overlay.sub{z-index:105;outline:none}
+/* a popup over the open popup (categories or locations over the ingredient form, or "Discard your changes?").
+   The layer also carries the class sub, so it undoes the .sub table-text rule above (11px, grey, no wrapping),
+   which its popups would otherwise inherit: they take the page's normal text, as on the other pages. */
+.overlay.sub{z-index:105;outline:none;margin:0;font-size:inherit;color:inherit;white-space:inherit}
 .modal .mh{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 14px;border-bottom:1px solid var(--hair)}
 .modal .mh h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:700}
 .modal .mh .ms{font-size:11px;color:var(--ink3);margin-top:3px}
