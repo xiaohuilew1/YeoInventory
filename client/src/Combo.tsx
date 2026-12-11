@@ -4,11 +4,12 @@
 // closes it. The value is the text in the box, cleaned as it is typed; the form checks that it is one of the list.
 // Nothing is chosen for the user: an Add form's box starts empty with its grey placeholder, and the list holds real
 // values only. When the box is left, text that names an entry in other capital letters becomes that entry.
-// The page's CSS styles .combo / .clist.
-import { useEffect, useState } from 'react';
+// The page's CSS styles .combo / .clist. Inside a popup the list never makes the popup scroll (fitList).
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { typed } from './ui';
 import { cleanText, sameName } from '../../shared/schemas';
+import { fitList, unfitList } from './fitList';
 
 // an entry of the list; a group puts a small heading over its entries (Weight, Volume, ...); a note is shown in grey
 // after the entry and is not part of it ("Draft" with "3": how many there are)
@@ -31,9 +32,21 @@ export function Combo({ id, value, options, placeholder, label, none, empty, set
   const q = cleanText(value).toLowerCase();
   const hits = options.filter(o => o.label.toLowerCase().includes(q));
   const optionId = (i: number) => `${id}-o${i}`;
+  const shown = open && !disabled;
+  const list = useRef<HTMLDivElement>(null);
 
   // keep the entry the arrow keys are on in view
   useEffect(() => { if (active >= 0) document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' }); }, [active]);
+
+  // inside a popup the list fits into it as it opens and as its entries change; closing gives the room back
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!shown || !el) return;
+    const refit = () => { unfitList(el, el); fitList(el, el); };
+    addEventListener('resize', refit);
+    return () => { removeEventListener('resize', refit); unfitList(el, el); };
+  }, [shown]);
+  useLayoutEffect(() => { if (shown && list.current) fitList(list.current, list.current); }, [shown, hits.length]);
 
   function pick(v: string) {
     set(v);
@@ -72,14 +85,14 @@ export function Combo({ id, value, options, placeholder, label, none, empty, set
   return (
     <div className={'combo' + (className ? ' ' + className : '')}>
       <input className={inputClass} id={id} type="text" placeholder={placeholder} autoComplete="off" spellCheck={false} aria-label={label}
-        role="combobox" aria-autocomplete="list" aria-expanded={open && !disabled} aria-controls={`${id}-list`} disabled={disabled}
+        role="combobox" aria-autocomplete="list" aria-expanded={shown} aria-controls={`${id}-list`} disabled={disabled}
         aria-activedescendant={open && hits[active] ? optionId(active) : undefined}
         value={value}
         onFocus={() => setOpen(true)}
         onChange={e => { set(typed(e.target)); setOpen(true); setActive(0); }}
         onBlur={leave}
         onKeyDown={keys} />
-      <div className="clist" id={`${id}-list`} role="listbox" aria-label={label} hidden={!open || disabled}>
+      <div className="clist" id={`${id}-list`} role="listbox" aria-label={label} hidden={!shown} ref={list}>
         {!options.length ? <div className="none">{empty}</div>
           : !hits.length ? <div className="none">{none}</div>
           : hits.map((o, i) => [

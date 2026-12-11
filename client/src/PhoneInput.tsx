@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { countries, countryOf, searchCountries, type Country } from '../../shared/countries';
 import { phoneDigits } from '../../shared/validate';
+import { fitList, unfitList } from './fitList';
 import './phone.css';
 
 // countries that share a calling code: the one a number is shown under when it is opened again
@@ -53,10 +54,17 @@ export default function PhoneInput({ id, iso, phone, onIso, onPhone, onBlur, pla
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
 
-  // open the list above the field when it would run past the bottom of the window
+  // open the list above the field when it would run past the bottom of the window. Inside a popup (Add / Edit
+  // supplier) the list is fitted into the popup instead, so the popup never scrolls because of it (fitList).
   useLayoutEffect(() => {
-    if (!open || !pop.current) return;
+    const el = pop.current, ul = list.current;
+    if (!open || !el || !ul) return;
     setUp(false);
+    if (fitList(el, ul)) {
+      const refit = () => { unfitList(el, ul); fitList(el, ul); };
+      addEventListener('resize', refit);
+      return () => { removeEventListener('resize', refit); unfitList(el, ul); };
+    }
     requestAnimationFrame(() => {
       const r = pop.current?.getBoundingClientRect();
       if (r && r.bottom > innerHeight - 8) setUp(true);
