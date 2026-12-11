@@ -66,6 +66,26 @@ body{
   overflow-x:clip;
 }
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:95;background:var(--bg0)}
+/* ---------- aurora backdrop ----------
+   The same soft glow as every other page (copied from ingredients.css): it was missing here, so the background
+   changed when moving to Suppliers. */
+body::after{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;background:
+ radial-gradient(52rem 44rem at 12% 8%, rgba(99,126,234,.22), transparent 64%),
+ radial-gradient(48rem 42rem at 90% 12%, rgba(238,146,98,.15), transparent 64%),
+ radial-gradient(52rem 46rem at 82% 90%, rgba(92,190,158,.17), transparent 64%),
+ radial-gradient(44rem 40rem at 6% 84%, rgba(192,122,222,.14), transparent 64%)}
+@media (prefers-color-scheme: dark){
+ html:not([data-theme="light"]) body::after{background:
+  radial-gradient(52rem 44rem at 12% 8%, rgba(104,134,255,.17), transparent 64%),
+  radial-gradient(48rem 42rem at 90% 12%, rgba(255,152,104,.09), transparent 64%),
+  radial-gradient(52rem 46rem at 82% 90%, rgba(86,212,170,.10), transparent 64%),
+  radial-gradient(44rem 40rem at 6% 84%, rgba(206,126,255,.10), transparent 64%)}
+}
+html[data-theme="dark"] body::after{background:
+ radial-gradient(52rem 44rem at 12% 8%, rgba(104,134,255,.17), transparent 64%),
+ radial-gradient(48rem 42rem at 90% 12%, rgba(255,152,104,.09), transparent 64%),
+ radial-gradient(52rem 46rem at 82% 90%, rgba(86,212,170,.10), transparent 64%),
+ radial-gradient(44rem 40rem at 6% 84%, rgba(206,126,255,.10), transparent 64%)}
 a{color:var(--ink);text-decoration:none}
 button,input,select{font-family:inherit;font-size:inherit;color:var(--ink)}
 input::placeholder{color:var(--ink3)}
