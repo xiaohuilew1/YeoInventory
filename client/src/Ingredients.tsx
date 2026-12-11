@@ -3,7 +3,7 @@
 // Everyone does the daily work; the business owner and administrators also manage the register.
 // Markup, CSS and copy follow design/ingredients.html; everything is read from and saved to the API.
 import { useEffect, useState } from 'react';
-import type { ChangeEvent, ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent as KeyEvent, ReactNode } from 'react';
+import type { ChangeEvent, ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent as KeyEvent, MouseEvent as CellMouseEvent, ReactNode } from 'react';
 import { go, pageZoom, User, manages } from './api';
 import {
   call, fmtDate, firstName, when, useModal, useToast, Field, CloseButton, Count, Icon, P, stroke,
@@ -86,6 +86,10 @@ function batchChip(b: Batch): [string, string] {
 
 // the batch used first: the one that expires first and hasn't expired (batches come sorted by expiry, no expiry last)
 const useFirstId = (g: Ingredient) => g.batches.find(b => !b.expires || daysUntil(b.expires) >= 0)?.id;
+// a batch table cell is one line and cut with "…" when its column is too narrow: then hovering it shows the full text
+const fullText = (text: string) => ({
+  onMouseEnter: (e: CellMouseEvent<HTMLTableCellElement>) => { const td = e.currentTarget; td.title = td.scrollWidth > td.clientWidth ? text : ''; },
+});
 
 const UNIT_NAMES: Record<string, string> = { kg: 'kilograms (kg)', g: 'grams (g)', L: 'litres (L)', ml: 'millilitres (ml)', pcs: 'pieces (pcs)' };
 
@@ -277,16 +281,20 @@ export default function Ingredients({ me }: { me: User }) {
         <td colSpan={7}><div className="batchbox"><div className="batchin"><div className="batchpad">
           {g.batches.length ? <>
             <table className="btbl">
+              {/* one set of column widths for every batch table (ingredients.css), so the columns line up under every ingredient */}
+              <colgroup><col className="cb" /><col className="cr" /><col className="ce" /><col className="cq" /><col className="cs" /></colgroup>
               <thead><tr><th>Batch</th><th>Received</th><th>Expiry</th><th>Quantity left</th><th>Status</th></tr></thead>
               <tbody>
                 {g.batches.map(b => {
                   const [chip, cls] = batchChip(b);
+                  const received = fmtDate(b.received), expiry = b.expires ? fmtDate(b.expires) : 'No expiry';
+                  const left = `${fmtQty(b.qty)} of ${fmtQty(b.received_qty)} ${g.unit}`;
                   return (
                     <tr key={b.id}>
-                      <td className="num" style={{ fontWeight: 600 }}>Batch #{b.no}{b.id === uf && <span className="ufirst">Use first</span>}</td>
-                      <td>{fmtDate(b.received)}</td><td>{b.expires ? fmtDate(b.expires) : 'No expiry'}</td>
-                      <td className="num">{fmtQty(b.qty)} of {fmtQty(b.received_qty)} {g.unit}</td>
-                      <td><span className={'bchip ' + cls}>{chip}</span></td>
+                      <td className="num" style={{ fontWeight: 600 }} {...fullText(`Batch #${b.no}${b.id === uf ? ' · Use first' : ''}`)}>Batch #{b.no}{b.id === uf && <span className="ufirst">Use first</span>}</td>
+                      <td {...fullText(received)}>{received}</td><td {...fullText(expiry)}>{expiry}</td>
+                      <td className="num" {...fullText(left)}>{left}</td>
+                      <td {...fullText(chip)}><span className={'bchip ' + cls}>{chip}</span></td>
                     </tr>
                   );
                 })}

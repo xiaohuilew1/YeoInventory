@@ -204,7 +204,14 @@ tr.batchrow>td{padding:0;border-bottom:1px solid var(--hair);background:var(--ch
 tr.batchrow.open .batchbox{grid-template-rows:1fr}
 .batchin{overflow:hidden;min-height:0}
 .batchpad{padding:14px 18px 16px}
-.btbl{width:100%;border-collapse:collapse;min-width:0}
+.btbl{width:100%;border-collapse:collapse;min-width:0;table-layout:fixed}
+/* one fixed set of column widths in every batch table (the <colgroup> in Ingredients.tsx), never sized from the content,
+   so BATCH, RECEIVED, EXPIRY, QUANTITY LEFT and STATUS start at the same place under every ingredient */
+.btbl col.cb{width:28%}
+.btbl col.cr,.btbl col.ce,.btbl col.cq{width:20%}
+.btbl col.cs{width:12%}
+/* every column left-aligned with the same 12px, header over its values; a cell is one line and too long text ends in … */
+.btbl th,.btbl td{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .btbl th{font-size:9px;padding:7px 12px;border-bottom:1px solid var(--hair);background:transparent}
 .btbl td{font-size:13px;padding:8px 12px;border-bottom:1px solid var(--hair)}
 .btbl tr:last-child td{border-bottom:none}
