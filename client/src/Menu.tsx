@@ -12,7 +12,7 @@ import { plainNumber } from '../../shared/schemas';
 import { fmtQty } from '../../shared/ingredients';
 import {
   RecipeLine, MenuIngredient, availability, dishCost, marginOf, needed, isLacking,
-  recipeUnits, defaultRecipeUnit, completeLines, checkDish, cleanDish, cleanRecipe,
+  recipeUnits, completeLines, checkDish, cleanDish, cleanRecipe,
 } from '../../shared/menu';
 
 // ids follow the data dictionary: M0001 (menu item), I0001 (ingredient); an item keeps its category's name
@@ -416,11 +416,11 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
   const d = editing;
   const sub = useModal<'cats' | 'ing'>();                          // a popup over this one: menu categories or a new ingredient
   const [newFor, setNewFor] = useState({ row: -1, name: '' });      // the recipe line a new ingredient goes into (-1: a new line)
-  // how the form opened (a new menu item starts with the first category A to Z): leaving asks first once anything
-  // differs from it
+  // how the form opened (a new menu item starts with nothing chosen: an empty Category box): leaving asks first once
+  // anything differs from it
   const [start] = useState<Form>(() => ({
     eName: d?.name ?? '',
-    eCat: d ? d.category : data.categories[0]?.name ?? '',
+    eCat: d ? d.category : '',
     ePrice: d ? d.price.toFixed(2) : '',
   }));
   const [startRows] = useState<Row[]>(() => (d
@@ -453,9 +453,9 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
     setServerErrors(({ eRecipe: _, ...rest }) => rest);
   }
 
-  // pick an ingredient from a row's list, then jump to its quantity
+  // pick an ingredient from a row's list, then jump to its quantity (the unit stays empty until the user picks one)
   function pick(i: number, ing: MenuIngredient) {
-    setRow(i, { ingredientId: ing.id, query: ing.name, unit: defaultRecipeUnit(ing.unit) });
+    setRow(i, { ingredientId: ing.id, query: ing.name, unit: '' });
     setListFor(null);
     setTimeout(() => document.querySelectorAll<HTMLInputElement>('.rbrow .qty')[i]?.focus(), 0);
   }
@@ -463,10 +463,6 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
   // Cancel / Discard changes, ×, Escape and a click outside: ask first when something was changed and not saved
   const dirty = !state && (changed(cleanDish(start), cleanDish(f)) || recipeText(startRows) !== recipeText(rows));
   const { leave, asking } = useLeave(dirty, close, guard);
-
-  // the company's first menu category, added from here, is chosen for the user
-  const catCount = data.categories.length;
-  useEffect(() => { if (catCount === 1 && !f.eCat) set('eCat', data.categories[0].name); }, [catCount]);
 
   // a new ingredient for a recipe line (or, with null, for the first empty line or a new one), named as typed there
   function newIngredient(row: number | null) {
@@ -484,7 +480,7 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
     setTimeout(() => {
       sub.close();
       toast(msg);
-      const line = { ingredientId: a.id, query: a.name, unit: defaultRecipeUnit(a.unit) };
+      const line = { ingredientId: a.id, query: a.name, unit: '' };
       const at = newFor.row >= 0 && newFor.row < rows.length ? newFor.row : rows.length;
       setRows(rs => (at < rs.length ? rs.map((r, k) => (k === at ? { ...r, ...line } : r)) : [...rs, { ...blankRow(), ...line }]));
       setServerErrors(({ eRecipe: _, ...rest }) => rest);
@@ -522,8 +518,8 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
     saved(r.data.message);
   }
 
-  // the live cost and margin under the recipe
-  const total = dishCost(rows, ings);
+  // the live cost and margin under the recipe (a line counts once its unit is chosen)
+  const total = dishCost(rows.filter(r => r.unit), ings);
   const price = plainNumber(f.ePrice) ? Number(f.ePrice) : NaN;   // the box takes any text; only a number shows a margin
   const margin = marginOf(price, total);
   const showMargin = price > 0 && completeLines(rows).length > 0;
@@ -580,15 +576,15 @@ function DishModal({ data, ings, editing, close, guard, toast, saved, reload }:
                   </div>
                   <input className="fld qty" type="text" inputMode="decimal" autoComplete="off" placeholder="Qty" aria-label="Quantity per serving" value={r.qty}
                     onChange={e => setRow(i, { qty: typed(e.target, true) })} />
-                  {ing ? <>
-                    {units.length > 1
-                      ? <select className="fld us" aria-label="Unit" value={r.unit} onChange={e => setRow(i, { unit: e.target.value })}>{units.map(u => <option key={u} value={u}>{u}</option>)}</select>
-                      : <span className="un">{ing.unit}</span>}
-                    <span className="rc num">{rm(Number(r.qty) > 0 ? ing.cost * needed(r, ing) : 0)}</span>
-                  </> : <>
-                    <span className="un" style={{ color: 'var(--ink3)' }}>—</span>
-                    <span className="rc num" style={{ color: 'var(--ink3)' }}>—</span>
-                  </>}
+                  {/* the unit: a search box of the units that convert to the ingredient's own unit (kg stock: mg, g, kg,
+                      oz, lb; a packaging unit: only itself), empty until the user picks; switched off until an ingredient is */}
+                  <Combo id={'eUnit' + i} className="uc" value={r.unit} options={units.map(u => ({ label: u }))} label="Unit"
+                    placeholder="Search a unit…" none="No unit found" empty="No unit found" disabled={!ing}
+                    set={v => setRow(i, { unit: v })}
+                    touch={v => { if (v && !units.includes(v)) setTouched(t => ({ ...t, eRecipe: true })); }} />
+                  {ing && r.unit
+                    ? <span className="rc num">{rm(Number(r.qty) > 0 ? ing.cost * needed(r, ing) : 0)}</span>
+                    : <span className="rc num" style={{ color: 'var(--ink3)' }}>—</span>}
                   <button type="button" className="rm" aria-label="Remove ingredient"
                     onClick={() => { setRows(rs => rs.filter((_, k) => k !== i)); setServerErrors(({ eRecipe: _, ...rest }) => rest); }}>
                     <Icon d={P.x} size={13} w={1.5} />

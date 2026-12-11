@@ -236,7 +236,7 @@ select.fld{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .f.invalid .ferr{display:block}
 .frow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media (max-width:480px){.frow{grid-template-columns:1fr}}
-.rbrow{display:grid;grid-template-columns:minmax(0,1fr) 86px 60px 64px 28px;gap:8px;align-items:center;margin-bottom:9px}
+.rbrow{display:grid;grid-template-columns:minmax(0,1fr) 72px 112px 64px 28px;gap:8px;align-items:center;margin-bottom:9px}
 .rbrow .fld{padding:9px 12px;font-size:13px}
 .combo{position:relative;min-width:0}
 .clist{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:6;background:#fff;border:1px solid var(--stroke);border-radius:12px;box-shadow:var(--shadow2);max-height:168px;overflow:auto;padding:4px}
@@ -311,7 +311,8 @@ input.nospin{-moz-appearance:textfield}
 .crow .ccnt{width:72px;flex-shrink:0;text-align:right;font-size:11px;color:var(--ink3);font-weight:600}
 .rbrow .qty{width:100%;min-width:0}
 .rbrow .un{font-size:13px;color:var(--ink3);font-weight:600;text-align:left}
-.rbrow .us{width:100%;padding:9px 22px 9px 9px;font-size:13px;background-position:calc(100% - 12px) 50%,calc(100% - 7px) 50%}
+/* the unit search box: room for its placeholder "Search a unit…" */
+.rbrow .uc .fld{padding:9px 10px}
 .rbrow .rc{text-align:right;font-size:13px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .rbrow .rm,.crow .rm{width:28px;height:28px;flex-shrink:0;border:none;background:transparent;border-radius:8px;cursor:pointer;color:var(--ink3);display:flex;align-items:center;justify-content:center}
 .rbrow .rm:hover,.crow .rm:hover{background:var(--redbg);color:var(--red)}

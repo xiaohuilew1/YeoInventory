@@ -21,9 +21,6 @@ const groupOf = (unit: string) => UNIT_GROUPS.find(g => unit in g);
 // a packaging unit such as a bottle only in bottles)
 export const recipeUnits = (unit: string) => Object.keys(groupOf(unit) ?? { [unit]: 1 });
 
-// the unit a new recipe line starts with: small amounts for bulk stock (kg → g, L → ml)
-export const defaultRecipeUnit = (unit: string) => (unit === 'kg' ? 'g' : unit === 'L' ? 'ml' : unit);
-
 // how much of the ingredient's own unit one serving uses (180 g of a kg ingredient = 0.18)
 export function needed(line: { qty: string | number; unit: string }, ing: { unit: string }) {
   const group = groupOf(ing.unit);
@@ -79,9 +76,10 @@ export function checkDish(f: Form, recipe: RecipeLine[], ctx: DishContext) {
   // name: not already on this company's menu (Item_Name is unique per company; the cleaned names are compared)
   if (!e.eName && ctx.names.some(n => sameName(n, f.eName ?? ''))) e.eName = 'This dish is already on your menu';
 
-  // category: one of the company's menu categories (added under Manage categories)
+  // category: one of the company's menu categories (added under Manage categories). An empty box keeps the column's
+  // own message ("Choose a category").
   if (!ctx.categories.length) e.eCat = 'Add a category first';
-  else if (!ctx.categories.includes(cat)) e.eCat = 'Choose a category from the list';
+  else if (cat && !ctx.categories.includes(cat)) e.eCat = 'Choose a category from the list';
 
   // recipe: optional (without one the item stays Unavailable), at most 30 lines; each line an active ingredient
   // used once (the key is item + ingredient), a good amount (Recipe_Line.Quantity_Per_Serving) and a unit
@@ -95,6 +93,7 @@ export function checkDish(f: Form, recipe: RecipeLine[], ctx: DishContext) {
   else if (bad) e.eRecipe = 'Choose an ingredient from the list';
   else if (new Set(ids).size < ids.length) e.eRecipe = 'Each ingredient can only be used once in a recipe';
   else if (qtyError) e.eRecipe = qtyError;
+  else if (picked.some(l => !l.unit)) e.eRecipe = 'Choose a unit from the list';
   else if (picked.some(l => !unitOk(l))) e.eRecipe = 'Choose a unit that converts to the ingredient’s unit';
   return e;
 }
