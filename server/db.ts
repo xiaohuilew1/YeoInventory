@@ -26,7 +26,30 @@ export async function setupDatabase() {
   const sql = fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
   await conn.query(sql.replace(/\byeo_inventory\b/g, database));
   await supplierEmailRule(conn, database);
+  await notificationLinkRule(conn, database);
   await conn.end();
+}
+
+// what a notification's link may be: a page ("/suppliers") with at most one "?name=value" part
+// ("/suppliers?po=PO0000006"). schema.sql has the same text in CHECK nt_link; server/notify.ts checks it before writing.
+export const LINK_RULE = '^/[a-z]+([?][a-z]+=[A-Za-z0-9]+)?$';
+
+// A notifications table made before links could carry "?po=..." keeps its old CHECK (^/[a-z]+$, CREATE TABLE IF NOT
+// EXISTS), which refused the "approved" alert and so undid the approval. The rule is replaced once here: a rule that
+// already allows the "?" part is left alone. MySQL drops a CHECK with DROP CHECK, MariaDB (XAMPP) with DROP CONSTRAINT.
+async function notificationLinkRule(conn: mysql.Connection, database: string) {
+  const [[rule]] = await conn.query<any[]>(
+    `SELECT CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND CONSTRAINT_NAME = 'nt_link'`, [database]);
+  if (rule && String(rule.clause).includes('[?]')) return;
+  const table = `\`${database}\`.notifications`;
+  if (rule) {
+    try {
+      await conn.query(`ALTER TABLE ${table} DROP CHECK nt_link`);
+    } catch {
+      await conn.query(`ALTER TABLE ${table} DROP CONSTRAINT nt_link`);
+    }
+  }
+  await conn.query(`ALTER TABLE ${table} ADD CONSTRAINT nt_link CHECK (link REGEXP '${LINK_RULE}')`);
 }
 
 // A Supplier table made before supplier emails had to be lower case keeps its old shape (CREATE TABLE IF NOT EXISTS),

@@ -440,14 +440,14 @@ CREATE TABLE IF NOT EXISTS notifications (
   severity CHAR(1) NOT NULL,          -- r red · a amber · g green · n grey
   title VARCHAR(120) NOT NULL,
   body VARCHAR(255) NOT NULL,
-  link VARCHAR(60) NOT NULL,          -- the page a click opens, e.g. /suppliers
+  link VARCHAR(60) NOT NULL,          -- the page a click opens, e.g. /suppliers or /suppliers?po=PO0000006
   read_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY newest_first (company_id, created_at),
   FOREIGN KEY (company_id) REFERENCES Business_Owner(Business_Owner_ID) ON DELETE CASCADE,
   CONSTRAINT nt_type CHECK (type IN ('po', 'stock', 'exp', 'ord', 'rep', 'staff')),
   CONSTRAINT nt_severity CHECK (severity IN ('r', 'a', 'g', 'n')),
-  CONSTRAINT nt_link CHECK (link REGEXP '^/[a-z]+$')
+  CONSTRAINT nt_link CHECK (link REGEXP '^/[a-z]+([?][a-z]+=[A-Za-z0-9]+)?$')
 );
 
 -- signed-in sessions, read and written by express-mysql-session

@@ -3,16 +3,23 @@
 // each role only the kinds it can act on.
 import { Router } from 'express';
 import type { Pool, PoolConnection } from 'mysql2/promise';
-import { db, batchNoSql, type Person } from './db';
+import { db, batchNoSql, LINK_RULE, type Person } from './db';
 import { fmtQty } from '../shared/ingredients';
 import { COUNT_CORRECTION } from '../shared/codes';
 
 type Db = Pool | PoolConnection;
 export type Note = { company: string; type: 'po' | 'stock' | 'exp' | 'ord' | 'rep' | 'staff'; severity: 'r' | 'a' | 'g' | 'n'; title: string; body: string; link: string };
 
+const LINK = new RegExp(LINK_RULE);
+
 // add an alert. `repeat` stops the same alert piling up: 'title' skips it when one with the same title came
 // in the last `hours`, 'both' when the same title and detail did; hours null = ever
 export async function notify(conn: Db, n: Note, repeat?: { by: 'title' | 'both'; hours: number | null }) {
+  // a link the table's CHECK would refuse must not undo the action the alert is about: keep the page part only
+  if (!LINK.test(n.link)) {
+    console.warn(`notify: link ${JSON.stringify(n.link)} is not allowed, using ${JSON.stringify(n.link.split('?')[0])}`);
+    n = { ...n, link: n.link.split('?')[0] };
+  }
   if (repeat) {
     const since = repeat.hours === null ? '' : `AND created_at > NOW() - INTERVAL ${Number(repeat.hours)} HOUR`;
     const [rows] = await conn.query<any[]>(
