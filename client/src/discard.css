@@ -5,8 +5,9 @@
    and .dlgp rules, which come later in the page. The page's colours (--ink2) are used as they are. */
 
 /* one fixed width that never scrolls sideways: the border is inside the width, and nothing inside is wider.
-   white-space resets what the Ingredients page's .sub rule (nowrap, for table sub-text) passes down from the layer. */
-.overlay.sub .modal.discard{width:min(400px,100%);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;white-space:normal}
+   white-space, font-size and color reset what the Ingredients page's .sub rule (nowrap, 11px grey, for table
+   sub-text) passes down from the layer: the text could not wrap and the title was grey there. */
+.overlay.sub .modal.discard{width:min(400px,100%);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;white-space:normal;font-size:13px;color:var(--ink)}
 
 /* the same 22px on the left and the right for the title, the text and the buttons */
 .overlay.sub .modal.discard .mh,
