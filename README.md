@@ -2,7 +2,8 @@
 
 A web-based food inventory management system for small Malaysian restaurants (SMEs). Demo tenant: **Pang Mamak** kopitiam.
 
-**Live site:** https://donldlr815efo.cloudfront.net (AWS, Sydney). It starts empty: register a business owner to begin.
+**Live site:** https://donldlr815efo.cloudfront.net (AWS, Sydney). It holds the team's demo company, Pang Mamak, and Warung Tan (`YEO-0003`),
+a test company made by the test run of 2026-12-12. Register a business owner to start a company of your own.
 
 > **This is a mini project for an assignment, not production software.** Keep solutions simple and tests minimal
 > (see [CLAUDE.md](CLAUDE.md)). The cloud setup is deliberately small and cheap.
@@ -139,7 +140,7 @@ device (a till or tablet) so general staff can sign in on it.
 | Menu | Menu items with recipes (unit conversion), categories, automatic availability, ingredient breakdown with stock on hand, archive / restore / delete, audit trail. A recipe ingredient that is not in the register yet can be added from the Add menu item popup: the Ingredients page's form opens over it with the typed name, and the new ingredient goes straight into the recipe line |
 | Orders | Taken in from the till through the sales feed (`order_intake`, checked every 10 seconds; try `sql/sample_orders.sql` or Orders → Sales feed → Send sample orders). Statuses Processing / Completed / Edited / Voided / Archived. Ingredients are deducted when the order is taken in; edit and void (with a reason) put them back as the rules say. Daily sales record. |
 | Suppliers | Low stock with automatic draft purchase orders (one per supplier) whose quantities come from a nightly usage forecast per ingredient (the working and the method show beside each suggestion), manual purchase orders; only an administrator makes, edits and submits them → the business owner approves or rejects → receive per line with expiry dates (once per line, here or from the ingredient's Update stock), cancel with a reason until anything on the order is received, PDF view, supplier directory with archive / restore, audit trail. General staff see the directory only, to look suppliers up |
-| Reports | Analytics page; weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; PDF; Groq trend insight with a template fallback |
+| Reports | Analytics page (stock value, wastage, usage vs wastage, and a stock movement summary per ingredient: opening, received, used, wasted, count correction and closing, which add up on every row); weekly, monthly and yearly reports filed by the system after each period ends (12:00 AM, in-process timer); date range reports and remarks by the business owner; report list with filters; PDF; Groq trend insight with a template fallback |
 | Staff, Profile, Bell | The business owner manages administrators and general staff; every role has a profile; the business owner edits the company and can close the company account; notification bell |
 
 Roles: **Business owner**, **Administrator**, **general staff** (a position such as Cashier or Kitchen; sign in with a 6-digit PIN).
@@ -168,6 +169,8 @@ shared/            Validation rules and constants used by both browser and API (
 schema.sql         The whole database (19 tables, see section 6), run on every server start
 sql/               sample_orders.sql: a stand-in till that writes one order into the sales feed;
                    fix_nt_link.sql: the one-off notification link fix (section 6)
+docs/              Assignment documents: ERD and data dictionary, UI description, diagrams, environment setup, progress report, and the
+                   test case template (112 cases run on the live site on 2026-12-12, all passing, with before/after screenshots)
 deploy/            Cloud deployment tooling (section 8): deploy.ps1, db-tunnel.ps1, check.mjs, aws/ (server bootstrap + templates)
 CLAUDE.md          Project rules for AI agents: scope, domain rules, UI rules
 FEATURE_GAP_ANALYSIS.md
@@ -685,5 +688,12 @@ Each of these was found by testing, and each can bite again:
 - **A notification must never undo a business action.** An alert is written in the same transaction as the action, so an alert the
   database refuses rolls the action back: the "PO… was approved" link broke the old `nt_link` CHECK and every approval was undone
   (fixed in `b783d19`). `server/notify.ts` now checks a link against `LINK_RULE` before the insert and falls back to the page part.
+- **A stock count is neither a delivery nor wastage.** A count correction is stored as a `Restock` (more was found) or a `Removal` (some was
+  missing) with the reason `Count correction`. The reports keep it apart (`adjusted` in `stockPeriod`, `server/reports.ts`) in its own
+  *Count correction* column, so opening + received − used − wasted ± count correction = closing on every row, and the wastage figures leave
+  it out. Until `aec6250` it had no column, and the rows of any ingredient that had been counted did not add up (test case TC-RPT-02).
+- **Avatar initials come from one helper**, `initials` in `client/src/ui.tsx`: first and last initial, so "Pang Chun Sean" is PS. The account
+  menu, Profile and Staff once used two different rules and showed different initials for a three-word name (TC-PRF-01): use the helper
+  for any new avatar.
 - **Free plan**: bigger RDS classes and more than 1 day of backups are refused until the plan is upgraded; the plan (and the account) ends 2027-06-09 unless upgraded.
 - **Smart App Control** on the owner's PC once blocked a freshly downloaded unsigned native binary (rolldown) during a lockfile regeneration; it is now off.

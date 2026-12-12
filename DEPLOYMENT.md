@@ -1,6 +1,6 @@
 # Yeo Inventory: AWS deployment background (investigation, decisions, evidence)
 
-Prepared 2026-12-09 while the first AWS deployment was made; added to the repository on 2026-12-10; the deployment record was brought up to date on 2026-12-11.
+Prepared 2026-12-09 while the first AWS deployment was made; added to the repository on 2026-12-10; the deployment record was brought up to date on 2026-12-12.
 
 > **What this is.** The reasoning behind the AWS setup: what was checked, which options were weighed, what the AWS account allows,
 > what testing turned up, and which hardening steps are still optional. It is a record, not the operating manual.
@@ -19,7 +19,8 @@ Related files in this repository: `deploy/aws/user-data.sh` (EC2 bootstrap), `de
 
 ## Deployment record (2026-12-09, region ap-southeast-2)
 
-Live URL: **https://donldlr815efo.cloudfront.net**. The app is empty: register a business owner to begin. Google sign-in is on
+Live URL: **https://donldlr815efo.cloudfront.net**. It holds the team's demo company, Pang Mamak, and a test company, Warung Tan, made by
+the test run of 2026-12-12. Google sign-in is on
 since 2026-12-12 (see that day in the record below). [README section 7](README.md#7-cloud-environment-aws) says how to find each resource.
 
 | What | Name or tag |
@@ -86,6 +87,24 @@ checks passed). An expiry date typed beside a quantity of 0 is refused with a me
 date can be at most 10 years ahead and a purchase order's expected delivery at most a year ahead (`7c8d819`); and a wrong expiry or delivery
 date shows its message when the box is left, in every form (`f684316`). The database is not changed: the two limits are checked by the app
 only, so rows saved earlier are untouched. Roll back with `npm run deploy -- -Ref e3d76b9`.
+
+**2026-12-12, evening: the four defects found by the test run.** The 112 test cases in `docs/AMCS2194 Test Case Template - 202609.docx`
+were run on the live site through the browser only (no direct database writes), as the Pang Mamak business owner and administrator and
+in the Warung Tan test company: 108 passed and 4 failed. The fixes:
+
+| Commit | Test case | What changed |
+| --- | --- | --- |
+| `f80242e` | TC-SUP-10 | A purchase order's Total reads RM 0.00 instead of "RM NaN" while a quantity or price is typed in words |
+| `aec6250` | TC-RPT-02 | The stock movement summary (Reports) and the Inventory Health report get a *Count correction* column, so every row adds up |
+| `12c6d8c` | TC-PRF-01 | Avatar initials follow one rule everywhere (first and last initial) |
+| `f292564` | TC-PRF-05 | On the Profile page a long IPv6 address wraps, so a device's *Sign out* button stays inside its card |
+
+They were checked first against a throwaway local database, then `f292564` replaced `f684316` (no SQL file, 16 seconds on the server; the
+5 public checks passed). The database is not changed: count corrections were already stored, and only the reports now show them apart.
+The 4 cases were then run again on the live site and passed, so all 112 pass; the filled-in document was pushed as `3de0b64` (a document:
+nothing to deploy). Roll back with `npm run deploy -- -Ref f684316`. The test run left test records on the live site: the Warung Tan company
+(`YEO-0003`) and, in Pang Mamak, orders ORD000027 to ORD000030, PO000013 (received), PO000014 (rejected), the date range report R000011
+with a remark, and the archived menu item Teh Tarik Kurang Manis.
 
 The check below was made at 10:05 on 2026-12-11, before the deployments of that day.
 
