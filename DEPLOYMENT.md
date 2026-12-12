@@ -81,6 +81,12 @@ checked against Google with no browser: its ID and secret are a valid pair (a ma
 (String) and `/yeo/GOOGLE_CLIENT_SECRET` (SecureString), and `main` was deployed again (the only commits after `362dbf2` are documents), which
 loaded them. `/api/auth/google/config` now answers with the client ID instead of `null`.
 
+**2026-12-12, later: three smaller expiry date fixes.** `f684316` replaced `e3d76b9` (no SQL file, 16 seconds on the server; the 5 public
+checks passed). An expiry date typed beside a quantity of 0 is refused with a message instead of being dropped (`514b3ed`); a batch's expiry
+date can be at most 10 years ahead and a purchase order's expected delivery at most a year ahead (`7c8d819`); and a wrong expiry or delivery
+date shows its message when the box is left, in every form (`f684316`). The database is not changed: the two limits are checked by the app
+only, so rows saved earlier are untouched. Roll back with `npm run deploy -- -Ref e3d76b9`.
+
 The check below was made at 10:05 on 2026-12-11, before the deployments of that day.
 
 ### Check of 2026-12-11: the latest code is live
