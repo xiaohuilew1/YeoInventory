@@ -15,7 +15,7 @@ import { Combo } from './Combo';
 import { DatePicker, tomorrow } from './DatePicker';
 import {
   unitGroups, removeReasons, fmtQty, round3, daysUntil, expiryStatus,
-  checkIngredient, checkReceive, checkRemove, checkCount, cleanIngredient,
+  checkIngredient, checkReceive, checkRemove, checkCount, cleanIngredient, expiryError,
 } from '../../shared/ingredients';
 
 // the fields of the ingredient forms that take no spaces at all (numbers and dates); every other text box keeps
@@ -723,7 +723,8 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
     setF(p => ({ ...p, [id]: value }));
     if (!edited(id)) setErrors(({ [id]: _, ...rest }) => rest);
   }
-  // a search box left with text that is not one of its entries shows the field's message at once (empty: on save)
+  // a search box left with text that is not one of its entries shows the field's message at once (empty: on save);
+  // so does the expiry box left with a date the batch can't have
   const leftWith = (id: string, v: string, ok: boolean, message: string) => { if (v && !ok) setErrors(p => ({ ...p, [id]: message })); };
   // a note or reason box never takes more than 255 characters: typing or pasting past that says so under it
   const limit = (id: string, message: string) => ({
@@ -856,7 +857,8 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
 
         {mode === 'in' && (
           <Field id="adjExp" label="Expiry date of this batch (optional)" error={errors.adjExp}>
-            <DatePicker id="adjExp" className="fld" value={f.adjExp} min={tomorrow()} max={lastExpiry()} clearable onChange={v => set('adjExp', v)} />
+            <DatePicker id="adjExp" className="fld" value={f.adjExp} min={tomorrow()} max={lastExpiry()} clearable onChange={v => set('adjExp', v)}
+              onBlur={v => leftWith('adjExp', v, !expiryError(v), expiryError(v))} />
           </Field>
         )}
         {mode === 'out' && (

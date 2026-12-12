@@ -550,6 +550,11 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     if (late) e.poExpected = late;
     return e;
   }
+  // the Expected delivery box left with a date the purchase order can't have shows its message at once (empty: on save)
+  function leftExpected(v: string) {
+    const e = supplierId && v ? expectedError(v, poDate) : '';
+    if (e) setErrors(x => ({ ...x, poExpected: e }));
+  }
 
   async function save() {
     const local = check();
@@ -586,7 +591,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
           </Field>
           <Field id="poExpected" label="Expected delivery" error={errors.poExpected}>
             <DatePicker id="poExpected" className="fld" min={poDate} max={lastDelivery()} value={expected}
-              onChange={v => { setExpected(v); setErrors(({ poExpected: _, ...rest }) => rest); }} />
+              onChange={v => { setExpected(v); setErrors(({ poExpected: _, ...rest }) => rest); }} onBlur={leftExpected} />
           </Field>
         </div>
 
@@ -832,6 +837,12 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
     setErrors(({ ['qty' + id]: _, ['exp' + id]: __, rcvAll: ___, ...rest }) => rest);
   }
 
+  // an expiry box left with a date its line can't have shows the message at once (empty: nothing to say)
+  function leftExpiry(id: string, v: string) {
+    const e = expiryWithQty(got[id].qty, v);
+    if (e) setErrors(x => ({ ...x, ['exp' + id]: e }));
+  }
+
   // check every waiting line (0 up to what was ordered; an expiry date, when given, after today and at most 10 years
   // on, and none at all beside a quantity of 0), then receive into stock
   async function confirm() {
@@ -886,7 +897,7 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
             </Field>
             <Field id={'exp' + l.ingredientId} label="Expiry date (optional)" error={errors['exp' + l.ingredientId]}>
               <DatePicker id={'exp' + l.ingredientId} className="fld" min={tomorrow()} max={lastExpiry()} clearable value={got[l.ingredientId].expiry}
-                onChange={v => set(l.ingredientId, { expiry: v })} />
+                onChange={v => set(l.ingredientId, { expiry: v })} onBlur={v => leftExpiry(l.ingredientId, v)} />
             </Field>
           </div>
         ))}

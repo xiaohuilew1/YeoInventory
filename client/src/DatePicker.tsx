@@ -14,6 +14,8 @@
 //     isn't real or can't be chosen, and passes on good dates only. Without it, what is typed is passed on (as
 //     yyyy-mm-dd when it is a real date) and the page's own check shows its message under the field, as before.
 //   · years: an empty box opens on the year list (a date of birth), not month by month
+//   · onBlur: the box was left. It is given the value the box now holds, because the page's own state is still the
+//     one from before when what was typed is passed on only as the box is left (a date typed in part)
 // The calendar is drawn over the page (a portal), so a popup's scrolling can't cut it off.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
@@ -85,7 +87,7 @@ function read(text: string) {
 }
 
 export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = false, ownError = false, years = false, block = false, className, style, label }: {
-  id?: string; value: string; onChange: (v: string) => void; onBlur?: () => void;
+  id?: string; value: string; onChange: (v: string) => void; onBlur?: (value: string) => void;
   min?: string; max?: string; clearable?: boolean; ownError?: boolean; years?: boolean;
   block?: boolean;        // ownError: the box fills its cell (the error line sits under it either way)
   className?: string; style?: CSSProperties;
@@ -134,7 +136,7 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
     onChange(v);
   }
 
-  // pass on what was typed (see ownError above)
+  // pass on what was typed (see ownError above); returns the value the box holds afterwards
   function commit(t: string) {
     const v = t.trim(), { date } = read(v);
     if (ownError) {
@@ -143,13 +145,14 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
         : min && date < min ? `The date can’t be before ${fmtDate(min)}`
         : max && date > max ? (max === now ? 'The date can’t be after today' : `The date can’t be after ${fmtDate(max)}`) : '';
       setBad(error);
-      if (error) return;
+      if (error) return value;
     }
     if (date) {
       setText(shown(date));
       setPage(date);
     }
     send(date || v);
+    return date || v;
   }
 
   function show() {
@@ -213,9 +216,9 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
   }
 
   function leave() {
-    if (text !== shown(value)) commit(text);
+    const v = text !== shown(value) ? commit(text) : value;
     hide();
-    onBlur?.();
+    onBlur?.(v);
   }
 
   function keys(e: KeyboardEvent<HTMLInputElement>) {
