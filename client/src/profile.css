@@ -323,13 +323,13 @@ html[data-theme="dark"] body::after{background:
 .pcard .chd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--hair);margin-bottom:4px}
 .idcard{text-align:center;padding:28px 20px 22px}
 .avbig{width:84px;height:84px;border-radius:99px;background:var(--inkbtn);color:var(--inkbtn-fg);font-size:28px;font-weight:700;display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
-.idcard .nm{font-size:18px;font-weight:700}
-.idcard .em{font-size:13px;color:var(--ink3);margin-top:2px}
+.idcard .nm{font-size:18px;font-weight:700;overflow-wrap:anywhere}
+.idcard .em{font-size:13px;color:var(--ink3);margin-top:2px;overflow-wrap:anywhere}
 .idcard .badge{margin-top:12px;display:inline-flex}
 .kv{display:flex;flex-direction:column;gap:10px;margin-top:18px;text-align:left}
 .kv div{display:flex;justify-content:space-between;gap:12px;font-size:13px}
 .kv span:first-child{color:var(--ink3)}
-.kv span:last-child{font-weight:600;text-align:right}
+.kv span:last-child{font-weight:600;text-align:right;min-width:0;overflow-wrap:anywhere}
 .sid{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:600;color:var(--ink3)}
 .frow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .frow .f{margin-top:14px;min-width:0}
@@ -359,9 +359,10 @@ html[data-theme="dark"] body::after{background:
 .sess{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--hair);font-size:13px}
 .sess:last-child{border-bottom:none}
 .sess .sico{width:34px;height:34px;border-radius:10px;background:var(--chip);border:1px solid var(--stroke);display:flex;align-items:center;justify-content:center;color:var(--ink2);flex-shrink:0}
-.sess .sn{font-weight:600}
-.sess .sd{font-size:11px;color:var(--ink3);margin-top:2px}
-.sess .btn{margin-left:auto;padding:7px 12px;font-size:11px}
+.sess > div{flex:1;min-width:0}
+.sess .sn{font-weight:600;overflow-wrap:anywhere}
+.sess .sd{font-size:11px;color:var(--ink3);margin-top:2px;overflow-wrap:anywhere}
+.sess .btn{margin-left:auto;padding:7px 12px;font-size:11px;flex-shrink:0;white-space:nowrap}
 .pw .meter{height:4px;border-radius:99px;background:var(--chip);margin:8px 4px 0;overflow:hidden}
 .pw .meter i{display:block;height:100%;width:0;background:var(--red);transition:width .25s ease,background-color .25s ease}
 .modal.shake{animation:shake .4s cubic-bezier(.36,.07,.19,.97) both}
