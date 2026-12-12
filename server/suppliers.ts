@@ -9,7 +9,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, recordId, Person, MAX_QTY } from './db';
 import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
 import { checkSupplier, cleanSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
-import { expiryError } from '../shared/ingredients';
+import { expiryWithQty } from '../shared/ingredients';
 import { suggest } from '../shared/forecast';
 import { forecastsOf } from './forecast';
 import { Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
@@ -259,8 +259,8 @@ router.post('/po/:id/:decision', (req, res, next) => {
 
 // record the goods received for an approved PO: per waiting line the quantity received (up to what was ordered) and
 // its expiry date (or none). A line already received from its ingredient's page stays as it is. Each line with a
-// quantity is received (see server/receive.ts); a line left at 0 stays at 0 received (it did not come). Then the PO is
-// Received.
+// quantity is received (see server/receive.ts); a line left at 0 stays at 0 received (it did not come) and takes no
+// expiry date. Then the PO is Received.
 router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async (conn, po) => {
   const user: Person = res.locals.user;
   const lines = await poLines(conn, po.PO_ID);
@@ -275,7 +275,7 @@ router.post('/po/:id/receive', (req, res) => step(req, res, ['Approved'], async 
     const q = columnErrors(Purchase_Order_Line, { Quantity_Received: qty, Quantity_Ordered: String(l.Quantity_Ordered) });
     if (q.Quantity_Received) errors['qty' + l.Ingredient_ID] = q.Quantity_Received;
     else if (r3(Number(l.stock) + Number(qty)) > MAX_QTY) errors['qty' + l.Ingredient_ID] = `${l.name} would go over 9,999,999.999 ${l.unit} in stock`;
-    const e = Number(qty) > 0 ? expiryError(expiry) : '';
+    const e = expiryWithQty(qty, expiry);
     if (e) errors['exp' + l.Ingredient_ID] = e;
   }
   // a PO that nothing was received on yet needs at least one quantity

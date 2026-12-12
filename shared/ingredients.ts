@@ -53,6 +53,14 @@ export function expiryError(v: string) {
   return columnErrors(Batch, { Expiry_Date: v.trim(), Received_Date: today() }).Expiry_Date ?? '';
 }
 
+// the expiry date typed beside a quantity that may be 0 (Add ingredient, a line of a purchase order being received):
+// the batch's own check first. A quantity of 0 makes no batch, so there is nothing to keep the date on: it is refused
+// with a message, never dropped without a word
+export function expiryWithQty(qty: string, expiry: string) {
+  const e = expiryError(expiry);
+  return e || (expiry.trim() && plainNumber(qty) && Number(qty) === 0 ? 'An expiry date needs a quantity above 0' : '');
+}
+
 // a stock quantity typed into a form (Batch.Quantity_Received / Stock_Movement.Quantity)
 export function quantityError(v: string, label: string) {
   const e = columnErrors(Stock_Movement, { Quantity: v.trim() }).Quantity ?? '';
@@ -94,11 +102,11 @@ export function checkIngredient(f: Form, ctx: IngredientContext) {
   // unit: one from the list, and fixed once the ingredient is used (batches, recipes or purchase orders)
   if (ctx.unitLocked && get(f, 'aUnit') !== ctx.unit) e.aUnit = 'The unit can’t change once the ingredient is used';
 
-  // initial quantity (0 or more) and the first batch's expiry (only when adding)
+  // initial quantity (0 or more) and the first batch's expiry (only when adding; a quantity of 0 takes no expiry date)
   if (!ctx.editing) {
     const qty = fieldErrors(Ingredient, { Quantity: get(f, 'aQty') }, { Quantity: 'aQty' }).aQty;
     if (qty) e.aQty = qty;
-    const exp = expiryError(get(f, 'aExp'));
+    const exp = expiryWithQty(get(f, 'aQty'), get(f, 'aExp'));
     if (exp) e.aExp = exp;
   }
 

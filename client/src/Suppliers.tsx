@@ -8,7 +8,7 @@ import { User } from './api';
 import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, useCardToast, CardToast, AuditTimeline, Empty, Field, CloseButton, Icon, P, stroke, typed } from './ui';
 import type { Guard } from './ui';
 import { Form, hasErrors, cleanText, noSpaces } from '../../shared/validate';
-import { fmtQty, todayIso, expiryError } from '../../shared/ingredients';
+import { fmtQty, todayIso, expiryWithQty } from '../../shared/ingredients';
 import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
@@ -832,7 +832,8 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
     setErrors(({ ['qty' + id]: _, ['exp' + id]: __, rcvAll: ___, ...rest }) => rest);
   }
 
-  // check every waiting line (0 up to what was ordered; an expiry date, when given, after today), then receive into stock
+  // check every waiting line (0 up to what was ordered; an expiry date, when given, after today, and none at all
+  // beside a quantity of 0), then receive into stock
   async function confirm() {
     const local: Form = {};
     for (const l of open) {
@@ -842,7 +843,7 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
       else if (!plainNumber(qty)) local['qty' + l.ingredientId] = 'Enter the quantity in numbers only';
       else if (v < 0) local['qty' + l.ingredientId] = 'Quantity can’t be negative';
       else if (v > l.qty + 1e-9) local['qty' + l.ingredientId] = `Can’t be more than the ${fmtQty(l.qty)} ${l.unit} ordered`;
-      const e = v > 0 ? expiryError(expiry) : '';
+      const e = expiryWithQty(qty, expiry);
       if (e) local['exp' + l.ingredientId] = e;
     }
     // a purchase order that nothing was received on yet needs at least one quantity
