@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, go } from './api';
-import { call, when, useModal, useCardToast, AuditTimeline, Icon, P } from './ui';
+import { call, when, useModal, useCardToast, AuditTimeline, Icon, P, initials } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import { checkStaff, asks, easyPin, roleName, positions } from '../../shared/staff';
 import { isMalaysian } from '../../shared/schemas';
@@ -41,8 +41,6 @@ const roleOf = (x: Person): [string, string] =>
   x.kind === 'own' ? ['Business owner', 'own'] : x.kind === 'adm' ? ['Administrator', 'adm'] : [roleName('gs', x.position ?? ''), x.position === 'Cashier' ? 'cash' : 'kit'];
 // the role filter: All roles, Administrator, or one general staff position
 const roleMatches = (x: Person, role: string) => role === 'all' || (role === 'adm' ? x.kind === 'adm' : x.kind === 'gs' && x.position === role);
-// "Xiao Mei Ling" → "XM"
-const initials = (n: string) => n.split(' ').map(w => w.charAt(0)).join('').slice(0, 2).toUpperCase();
 // a country's flag from its ISO code (MY → 🇲🇾)
 const flag = (iso: string) => String.fromCodePoint(0x1f1e6 + iso.charCodeAt(0) - 65, 0x1f1e6 + iso.charCodeAt(1) - 65);
 const ccLabel = (c: Country) => `${flag(c[1])} +${c[2]}`;

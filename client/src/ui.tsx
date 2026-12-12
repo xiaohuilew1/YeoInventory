@@ -47,6 +47,14 @@ export function when(at: string, justNow = true) {
 // first word of a name: "Pang Chun Sean" becomes "Pang"
 export const firstName = (name: string) => name.trim().split(' ')[0];
 
+// the two letters on an avatar, the same on every page: first and last initial, so "Pang Chun Sean" becomes "PS"
+// and "Mei" becomes "M"
+export function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  return (words[0].charAt(0) + (words.length > 1 ? words[words.length - 1].charAt(0) : '')).toUpperCase();
+}
+
 // money: 1234.5 becomes "RM 1,234.50"
 export const rm = (v: number) => 'RM ' + v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

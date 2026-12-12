@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { User, Kind, go } from './api';
-import { call, when, useModal, useCardToast, Icon, P } from './ui';
+import { call, when, useModal, useCardToast, Icon, P, initials } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
 import { checkMe, checkCompanyProfile, checkPassword, avoidWords, strength, e164 } from '../../shared/profile';
 import { BUSINESS_TYPES, GENDER, label, type SignInMethod } from '../../shared/codes';
@@ -34,7 +34,6 @@ const dateOnly = (at: string) => `${Number(at.slice(8, 10))} ${MONS[Number(at.sl
 const stamp = (ms: number) => { const d = new Date(ms), p = (n: number) => String(n).padStart(2, '0'); return when(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:00`, false); };
 // "active now" within 5 minutes, else when it was last used
 const seen = (s: Session) => (s.current || (s.seenAt && Date.now() - s.seenAt < 300000) ? 'active now' : s.seenAt ? stamp(s.seenAt) : '');
-const initials = (n: string) => n.split(' ').map(w => w.charAt(0)).join('').slice(0, 2).toUpperCase();
 
 // the forms as they start from the saved record (Business_Owner keeps the owner's name and email only)
 const meForm = (d: Data): Form => ({ sName: d.name, sEmail: d.email ?? '' });

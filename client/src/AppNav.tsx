@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { api, go, canOpen, User } from './api';
+import { initials } from './ui';
 import logo from './logo.png';
 import './accountMenu.css';
 import Bell from './Bell';
@@ -18,12 +19,6 @@ const PAGES: [string, string | null, string, string][] = [
   ['Staff', '/staff', 'Staff accounts', 'M6 7a2 2 0 100-4 2 2 0 000 4zM1.5 13c.5-2.2 2.3-3 4.5-3s4 .8 4.5 3M11 6.5a1.8 1.8 0 100-3.6M12 10.2c1.4.3 2.3 1 2.6 2.8'],
 ];
 const line: CSSProperties = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' };
-
-// "Pang Chun Sean" becomes "PS" (first and last initial)
-function initials(name: string) {
-  const words = name.trim().split(/\s+/);
-  return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
-}
 
 export default function AppNav({ current, user }: { current: string; user: User }) {
   const [open, setOpen] = useState(false);
