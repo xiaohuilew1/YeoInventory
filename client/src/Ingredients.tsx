@@ -10,7 +10,7 @@ import {
   ListModal, AuditTimeline, Category, Layer, layerOpen, Toast, typed, useLeave, useLimit, changed, type Guard,
 } from './ui';
 import { Form, hasErrors } from '../../shared/validate';
-import { sameName } from '../../shared/schemas';
+import { sameName, lastExpiry } from '../../shared/schemas';
 import { Combo } from './Combo';
 import { DatePicker, tomorrow } from './DatePicker';
 import {
@@ -625,7 +625,7 @@ export function IngredientModal({ data, editing, close, guard, saved, reload, to
                 <input className="fld" type="text" inputMode="decimal" autoComplete="off" placeholder="0" {...bind('aQty')} />
               </Field>
               <Field id="aExp" label="Batch expiry date (optional)" error={err('aExp')}>
-                <DatePicker id="aExp" className="fld" value={f.aExp} min={tomorrow()} clearable onChange={v => set('aExp', v)} onBlur={() => touch('aExp')} />
+                <DatePicker id="aExp" className="fld" value={f.aExp} min={tomorrow()} max={lastExpiry()} clearable onChange={v => set('aExp', v)} onBlur={() => touch('aExp')} />
               </Field>
             </div>
           )}
@@ -856,7 +856,7 @@ function StockModal({ g, close, saved, reload }: { g: Ingredient; close: () => v
 
         {mode === 'in' && (
           <Field id="adjExp" label="Expiry date of this batch (optional)" error={errors.adjExp}>
-            <DatePicker id="adjExp" className="fld" value={f.adjExp} min={tomorrow()} clearable onChange={v => set('adjExp', v)} />
+            <DatePicker id="adjExp" className="fld" value={f.adjExp} min={tomorrow()} max={lastExpiry()} clearable onChange={v => set('adjExp', v)} />
           </Field>
         )}
         {mode === 'out' && (

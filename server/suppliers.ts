@@ -8,11 +8,11 @@ import type { Request, Response, NextFunction } from 'express';
 import type { PoolConnection } from 'mysql2/promise';
 import { db, transaction, logAudit, nextId, idOf, ID, r2, r3, changes, whoSql, recordId, Person, MAX_QTY } from './db';
 import { readForm, hasErrors, phoneE164, cleanText, noSpaces } from '../shared/validate';
-import { checkSupplier, cleanSupplier, checkPoLines, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
+import { checkSupplier, cleanSupplier, checkPoLines, expectedError, poTotal, poReasonError, restockLevel, suggestionWorking, type PoLineInput } from '../shared/suppliers';
 import { expiryWithQty } from '../shared/ingredients';
 import { suggest } from '../shared/forecast';
 import { forecastsOf } from './forecast';
-import { Purchase_Order_Line, columnErrors, today, now, isRealDate } from '../shared/schemas';
+import { Purchase_Order_Line, columnErrors, today, now } from '../shared/schemas';
 import type { PoStatus } from '../shared/codes';
 import { auditRoute } from './audit';
 import { Refused, lockPo, updatePo, poLines, isWaiting, receivePoLine, finishPo } from './receive';
@@ -156,8 +156,8 @@ async function poFormErrors(companyId: string, supplierId: string, lines: PoLine
   const errors: Record<string, string> = {};
   rows.forEach((e, k) => { if (e) errors['line' + k] = e; });
   if (all) errors.poLines = all;
-  if (!isRealDate(expected)) errors.poExpected = 'Choose the expected delivery date';
-  else if (expected < poDate) errors.poExpected = 'Delivery can’t be before the PO date';
+  const e = expectedError(expected, poDate);
+  if (e) errors.poExpected = e;
   return errors;
 }
 

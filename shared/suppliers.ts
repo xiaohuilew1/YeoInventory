@@ -1,7 +1,7 @@
 // Supplier and purchase order rules used by both the browser and the API. The column rules come from the
 // Supplier, Purchase_Order and Purchase_Order_Line schemas (schemas.ts); messages are copied from the UI description.
 import { Form, Errors, phoneError, phoneDigits, cleanForm } from './validate';
-import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName } from './schemas';
+import { Supplier, Purchase_Order, Purchase_Order_Line, fieldErrors, columnErrors, cleanText, noSpaces, sameName, isRealDate, today, yearsLater } from './schemas';
 import { PAYMENT_TERMS, MAX_PO_LINES, MAX_PO_TOTAL } from './codes';
 import type { Suggestion } from './forecast';
 
@@ -72,6 +72,17 @@ export function checkPoLines(lines: PoLineInput[], supplierIngredients: string[]
   else if (new Set(lines.map(l => l.ingredientId)).size < lines.length) all = 'Each ingredient can only be listed once';
   else if (!rows.some(Boolean) && poTotal(lines) > MAX_PO_TOTAL) all = columnErrors(Purchase_Order, { Total_Amount: poTotal(lines) }).Total_Amount ?? '';
   return { rows, all };
+}
+
+// the expected delivery date of a purchase order made or edited by hand: a real date, from the PO date up to a year
+// from today (lastDelivery). The upper limit is a check of the form only, not of the Purchase_Order schema: that
+// schema is run over the whole row on every later step, and a purchase order saved before the limit must still pass.
+export const lastDelivery = () => yearsLater(today(), 1);
+export function expectedError(expected: string, poDate: string) {
+  if (!isRealDate(expected)) return 'Choose the expected delivery date';
+  if (expected < poDate) return 'Delivery can’t be before the PO date';
+  if (expected > lastDelivery()) return 'Delivery can’t be more than a year from today';
+  return '';
 }
 
 // a purchase order's total: Quantity_Ordered × Unit_Price of every line

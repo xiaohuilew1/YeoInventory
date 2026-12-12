@@ -47,7 +47,8 @@ export function expiryStatus(expiry: string | null | undefined): 'Expired' | 'Ex
   return days < 0 ? 'Expired' : days <= EXPIRY_SOON_DAYS ? 'Expiring Soon' : 'Fresh';
 }
 
-// the expiry date of a batch received today: may be left empty (it doesn't expire); when given, later than today
+// the expiry date of a batch received today: may be left empty (it doesn't expire); when given, later than today and
+// at most 10 years from today
 export function expiryError(v: string) {
   if (!v.trim()) return '';
   return columnErrors(Batch, { Expiry_Date: v.trim(), Received_Date: today() }).Expiry_Date ?? '';

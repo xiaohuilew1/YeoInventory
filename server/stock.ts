@@ -8,7 +8,7 @@
 //   · quantities are kept to 3 decimal places (DECIMAL(10,3)), as the data dictionary says
 import type { PoolConnection } from 'mysql2/promise';
 import { nextId, logAudit, personColumns, r3, batchNoSql, batchLabel, Person } from './db';
-import { Batch, Stock_Movement, columnErrors, today, now, cleanText } from '../shared/schemas';
+import { Batch, Stock_Movement, columnErrors, today, now, cleanText, lastExpiry } from '../shared/schemas';
 import { COUNT_CORRECTION, type MovementType } from '../shared/codes';
 import { checkLow } from './notify';
 import { refreshAvailability } from './availability';
@@ -154,8 +154,9 @@ export async function returnOrderStock(conn: PoolConnection, who: Who, orderId: 
 
 // a stock count: the quantity counted against the system's. Less than the system: a Removal from the batches
 // that expire first; more: a Restock into a new batch (its expiry copied from the latest batch if that is still
-// ahead, otherwise none). Both carry the reason "Count correction", with what the person wrote as the note, and
-// the count writes one audit line ("quantity 9 → 7 · Stock count · weekly stock take").
+// ahead and within the 10 years a batch received today can have, otherwise none). Both carry the reason "Count
+// correction", with what the person wrote as the note, and the count writes one audit line ("quantity 9 → 7 ·
+// Stock count · weekly stock take").
 export async function countStock(conn: PoolConnection, who: Person, ingredientId: string, counted: number, note: string) {
   const [[ing]] = await conn.query<any[]>('SELECT Quantity FROM Ingredient WHERE Ingredient_ID = ? FOR UPDATE', [ingredientId]);
   const diff = r3(counted - Number(ing.Quantity));
@@ -163,8 +164,8 @@ export async function countStock(conn: PoolConnection, who: Person, ingredientId
     await takeStock(conn, who, { type: 'Removal', ingredientId, qty: -diff, batches: await allBatches(conn, ingredientId), reason: COUNT_CORRECTION, note });
   } else if (diff > 0) {
     const [[latest]] = await conn.query<any[]>(
-      `SELECT IF(Expiry_Date > CURDATE(), Expiry_Date, NULL) AS expiry FROM Batch WHERE Ingredient_ID = ?
-       ORDER BY Received_Date DESC, Batch_ID DESC LIMIT 1`, [ingredientId]);
+      `SELECT IF(Expiry_Date > CURDATE() AND Expiry_Date <= ?, Expiry_Date, NULL) AS expiry FROM Batch WHERE Ingredient_ID = ?
+       ORDER BY Received_Date DESC, Batch_ID DESC LIMIT 1`, [lastExpiry(), ingredientId]);
     await receiveBatch(conn, who, { ingredientId, qty: diff, expiry: latest?.expiry ?? null, reason: COUNT_CORRECTION, note });
   }
   if (diff !== 0) await logStockChange(conn, who, ingredientId, diff, { Reason: COUNT_CORRECTION, Note: note });

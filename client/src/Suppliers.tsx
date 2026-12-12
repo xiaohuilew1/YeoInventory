@@ -9,11 +9,11 @@ import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, u
 import type { Guard } from './ui';
 import { Form, hasErrors, cleanText, noSpaces } from '../../shared/validate';
 import { fmtQty, todayIso, expiryWithQty } from '../../shared/ingredients';
-import { checkSupplier, cleanSupplier, checkPoLines, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
+import { checkSupplier, cleanSupplier, checkPoLines, expectedError, lastDelivery, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
-import { isRealDate, plainNumber, sameName } from '../../shared/schemas';
+import { plainNumber, sameName, lastExpiry } from '../../shared/schemas';
 import { Combo } from './Combo';
 import { DatePicker, tomorrow } from './DatePicker';
 import { METHOD_LABEL, type Method, type Suggestion } from '../../shared/forecast';
@@ -535,8 +535,9 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
   const canAdd = !!supplierId && rows.length < mine.length;
   const addRow = () => { if (canAdd) setRows(rs => [...rs, emptyRow()]); };
 
-  // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date.
-  // Lines with nothing in them at all: "Add at least one ingredient".
+  // check: a supplier, 1 to 50 lines of its ingredients (each once, quantity and price above 0), the delivery date
+  // (from the PO date up to a year from today). Lines with nothing in them at all: "Add at least one ingredient".
+  const poDate = p ? p.createdAt.slice(0, 10) : todayIso();
   function check() {
     const e: Form = {};
     if (!supplierId || (!p && !sameName(supText, suppliers.find(s => s.id === supplierId)?.name ?? ''))) e.poSupplier = 'Choose a supplier';
@@ -545,9 +546,8 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
     lineErrors.forEach((x, k) => { if (x) e['line' + k] = x; });
     if (all) e.poLines = all;
     // the delivery date comes with the supplier: without one, only the supplier is asked for
-    const poDate = p ? p.createdAt.slice(0, 10) : todayIso();
-    if (supplierId && !isRealDate(expected)) e.poExpected = 'Choose the expected delivery date';
-    else if (supplierId && expected < poDate) e.poExpected = 'Delivery can’t be before the PO date';
+    const late = supplierId ? expectedError(expected, poDate) : '';
+    if (late) e.poExpected = late;
     return e;
   }
 
@@ -585,7 +585,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
             </>}
           </Field>
           <Field id="poExpected" label="Expected delivery" error={errors.poExpected}>
-            <DatePicker id="poExpected" className="fld" min={p ? p.createdAt.slice(0, 10) : todayIso()} value={expected}
+            <DatePicker id="poExpected" className="fld" min={poDate} max={lastDelivery()} value={expected}
               onChange={v => { setExpected(v); setErrors(({ poExpected: _, ...rest }) => rest); }} />
           </Field>
         </div>
@@ -832,8 +832,8 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
     setErrors(({ ['qty' + id]: _, ['exp' + id]: __, rcvAll: ___, ...rest }) => rest);
   }
 
-  // check every waiting line (0 up to what was ordered; an expiry date, when given, after today, and none at all
-  // beside a quantity of 0), then receive into stock
+  // check every waiting line (0 up to what was ordered; an expiry date, when given, after today and at most 10 years
+  // on, and none at all beside a quantity of 0), then receive into stock
   async function confirm() {
     const local: Form = {};
     for (const l of open) {
@@ -885,7 +885,7 @@ function ReceiveModal({ po, close, done }: { po: Po; close: () => void; done: (t
                 onChange={e => set(l.ingredientId, { qty: typed(e.target, true) })} />
             </Field>
             <Field id={'exp' + l.ingredientId} label="Expiry date (optional)" error={errors['exp' + l.ingredientId]}>
-              <DatePicker id={'exp' + l.ingredientId} className="fld" min={tomorrow()} clearable value={got[l.ingredientId].expiry}
+              <DatePicker id={'exp' + l.ingredientId} className="fld" min={tomorrow()} max={lastExpiry()} clearable value={got[l.ingredientId].expiry}
                 onChange={v => set(l.ingredientId, { expiry: v })} />
             </Field>
           </div>

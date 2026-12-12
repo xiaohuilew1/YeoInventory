@@ -16,6 +16,15 @@ import { countryByAlpha3 } from './countries';
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dateOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => dateOf(new Date());
+// a YYYY-MM-DD date some years later, on the same day where that year has it (29 Feb → 28 Feb)
+export function yearsLater(v: string, years: number) {
+  const y = Number(v.slice(0, 4)) + years, days = new Date(y, Number(v.slice(5, 7)), 0).getDate();
+  return `${y}-${v.slice(5, 7)}-${pad(Math.min(Number(v.slice(8, 10)), days))}`;
+}
+// the last day a batch can expire on: 10 years after the day it is received. A date past that is a slip of the
+// keyboard (31/12/9999), and the stock would never come up as expiring
+export const EXPIRY_YEARS = 10;
+export const lastExpiry = (received = today()) => yearsLater(received, EXPIRY_YEARS);
 export const now = () => { const d = new Date(); return `${today()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
 
 // a real calendar date written YYYY-MM-DD (2026-02-30 is not)
@@ -397,7 +406,8 @@ rule(Purchase_Order_Line, ['Quantity_Received', 'Quantity_Ordered'], (r, add) =>
   if (Number(r.Quantity_Received) > Number(r.Quantity_Ordered)) add('Quantity_Received', 'More was received than ordered');
 });
 
-// a delivery of an ingredient; an empty expiry date means it doesn't expire
+// a delivery of an ingredient; an empty expiry date means it doesn't expire. One that is given is after the day the
+// batch is received and at most 10 years after it (lastExpiry)
 export const Batch = z.object({
   Batch_ID: idFormat(ID.batch),
   Quantity_Received: stockQuantity('Quantity'),
@@ -411,8 +421,12 @@ rule(Batch, ['Quantity_Remaining', 'Quantity_Received'], (r, add) => {
   if (r.Quantity_Remaining > Number(r.Quantity_Received)) add('Quantity_Remaining', 'More is left than was received');
 });
 rule(Batch, ['Expiry_Date', 'Received_Date'], (r, add) => {
-  if (isRealDate(r.Expiry_Date) && r.Expiry_Date <= r.Received_Date) {
-    add('Expiry_Date', r.Received_Date === today() ? 'Expiry date must be after today' : 'Expiry date must be after the received date');
+  if (!isRealDate(r.Expiry_Date) || !isRealDate(r.Received_Date)) return;
+  const now = r.Received_Date === today();
+  if (r.Expiry_Date <= r.Received_Date) {
+    add('Expiry_Date', now ? 'Expiry date must be after today' : 'Expiry date must be after the received date');
+  } else if (r.Expiry_Date > lastExpiry(r.Received_Date)) {
+    add('Expiry_Date', now ? `Expiry date can’t be more than ${EXPIRY_YEARS} years from today` : `Expiry date can’t be more than ${EXPIRY_YEARS} years after the received date`);
   }
 });
 
