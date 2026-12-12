@@ -5,7 +5,9 @@
 .dpop{position:fixed;z-index:300;width:min(288px,calc(100vw - 16px));padding:12px;border-radius:14px;border:1px solid var(--stroke);
   background:#fff;box-shadow:0 18px 40px rgba(17,18,22,.14);font-family:inherit;color:var(--ink)}
 .dpop button{font-family:inherit;color:var(--ink);border:none;background:transparent;cursor:pointer}
-.dpop button:disabled{cursor:default}
+/* a greyed day or arrow takes no press: the press lands on the calendar behind it, which keeps the box focused and the
+   calendar open (a press on a disabled button itself would take the focus away and close it) */
+.dpop button:disabled{cursor:default;pointer-events:none}
 
 /* month and year with the arrows either side; the title opens the month list, then the year list */
 .dphead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}

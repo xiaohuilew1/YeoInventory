@@ -4,6 +4,10 @@
 // the chosen day dark and the days that can't be chosen greyed. The title switches to a month list and a year list.
 // Down enters the calendar, the arrow keys move in it, Enter picks and Escape closes; "Today" and "Clear" sit at the
 // bottom where they are allowed. The value stays yyyy-mm-dd, so nothing changes for the server.
+// The calendar opens when the box is clicked, reached with the Tab key or typed in. It closes once a whole date is
+// typed (and on Enter, Escape, a pick, or leaving the box), so it never stays over the message under the box or over
+// the fields and buttons below it. For the same reason it stays closed when a form puts the focus back in the box
+// (the first wrong field after a failed save), and a press on a greyed day or arrow leaves it as it is.
 //   · min / max (yyyy-mm-dd): the days that can be chosen
 //   · clearable: the date is optional, so "Clear" empties it
 //   · ownError: the box has no error line of its own (a filter): the picker shows one under the box for a date that
@@ -33,6 +37,17 @@ const addMonths = (v: string, n: number) => { const [y, m, d] = parts(v); return
 const shown = (v: string) => (isRealDate(v) ? `${v.slice(8)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v);
 // the day after today: the first a batch can expire on (Batch.Expiry_Date is later than the day it is received)
 export const tomorrow = () => addDays(today(), 1);
+
+// true while a Tab key press is moving the focus: a box reached with Tab opens its calendar, a box the page itself puts
+// the focus in does not (the focus moves before the timer runs)
+let tabbing = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    tabbing = true;
+    setTimeout(() => { tabbing = false; }, 0);
+  }, true);
+}
 
 // the box's text from what was typed or pasted: digits only (at most 8) with the slashes put in, dd/mm/yyyy.
 //   "1" → "1" · "11" → "11/" · "1112" → "11/12/" · "11122026" → "11/12/2026" · "1/2/2027" → "01/02/2027"
@@ -181,8 +196,11 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
     setText(t);
     setBad('');
     setCur(null);
-    if (!open) show();
     const { complete, date } = read(t);
+    // a whole date closes the calendar (left open it covers the message under the box and what is below it);
+    // anything less opens it
+    if (complete) hide();
+    else if (!open) show();
     if (!t.trim() || complete) commit(t);
     // the calendar follows what is typed: the date once it is real, before that the month typed (in the year typed,
     // or the one shown)
@@ -208,8 +226,12 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
       return;
     }
     if (k === 'Enter') {
+      // Enter picks the day the arrow keys are on; otherwise it passes on what was typed and closes the calendar
       if (open && cur) { e.preventDefault(); choose(cur); }
-      else if (text !== shown(value)) { commit(text); hide(); }
+      else {
+        if (text !== shown(value)) commit(text);
+        hide();
+      }
       return;
     }
     if (open && (k === 'PageUp' || k === 'PageDown')) {
@@ -311,7 +333,8 @@ export function DatePicker({ id, value, onChange, onBlur, min, max, clearable = 
     <input ref={box} id={id} type="text" inputMode="numeric" autoComplete="off" spellCheck={false} placeholder="dd/mm/yyyy"
       className={className} style={style} aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       aria-invalid={bad ? true : undefined} aria-activedescendant={open && cur ? cellId(cur) : undefined}
-      value={text} onChange={e => type(e.target.value)} onFocus={show} onClick={() => { if (!open) show(); }}
+      value={text} onChange={e => type(e.target.value)} onFocus={() => { if (tabbing) show(); }}
+      onMouseDown={() => { if (!open) show(); }} onClick={() => { if (!open) show(); }}
       onBlur={leave} onKeyDown={keys} />
   );
   return ownError
