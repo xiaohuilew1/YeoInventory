@@ -217,7 +217,7 @@ The server reads `.env` (git-ignored, optional locally) or real environment vari
 | `SESSION_SECRET` | Signs the session cookie and reset links | required in production |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection | `localhost`, 3306, `root`, empty, `yeo_inventory` |
 | `DB_SSL` | Encrypted DB connection (`true`/`false`) | on in production, off locally |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (off when empty) | not set in the cloud yet |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in (off when empty). The OAuth client allows only the live URL and `http://localhost:5173` (`npm run dev`), so locally `npm start` on port 4000 can't use it | set in the cloud since 2026-12-12 |
 | `GROQ_API_KEY`, `GROQ_MODEL` | AI trend insight in reports: the server calls Groq's chat completions API (the key never reaches the browser). With no key, or when Groq does not answer, the built-in template insight is used | model default `openai/gpt-oss-20b`; both set in the cloud since 2026-12-10 |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Emails the 6-digit passcodes (register, sign in, forgot password). With `SMTP_HOST` empty no email is sent and the passcode is shown on screen | port 465; not set in the cloud yet |
 
@@ -271,7 +271,7 @@ Settings:  SSM Parameter Store /yeo/*      Admin access: SSM (no SSH, no key pai
 | DB users | `yeo_app` (the app: data + `CREATE/ALTER/INDEX/REFERENCES` on `yeo_inventory`, no `DROP`), `admin` (RDS master; password in an RDS-managed Secrets Manager secret) | |
 | Security groups | `yeo-app-sg` (port 4000 only from the CloudFront network), `yeo-db-sg` (port 3306 only from `yeo-app-sg`) | The database is not reachable from the internet |
 | IAM | role `yeo-app-role` + instance profile `yeo-app-profile` | SSM core + read `/yeo/*` |
-| Settings | SSM parameters `/yeo/DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD` (secure), `SESSION_SECRET` (secure), `GROQ_API_KEY` (secure), `GROQ_MODEL`; not set yet: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SMTP_*`, `MAIL_FROM` | Every `/yeo/*` parameter becomes an environment variable on deploy |
+| Settings | SSM parameters `/yeo/DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD` (secure), `SESSION_SECRET` (secure), `GROQ_API_KEY` (secure), `GROQ_MODEL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (secure); not set yet: `SMTP_*`, `MAIL_FROM` | Every `/yeo/*` parameter becomes an environment variable on deploy |
 
 Constraints of this AWS account (checked with the CLI): an organization policy allows **only ap-southeast-2** and blocks App Runner;
 the account is on the AWS **Free plan** (US$100+ credit, ends 2027-06-09, then the account closes unless upgraded), which allows only
@@ -481,8 +481,10 @@ aws ec2 stop-instances --instance-ids $IID ; aws rds stop-db-instance --db-insta
 - **The night's work** (alerts, each ingredient's usage forecast, automatic draft purchase orders, and the weekly, monthly and yearly reports) runs inside
   the server process just after midnight and once at every start, so also after each deployment. A paused server skips that night; the next start
   does the work, and the reports catch up on any period they missed (the last 8 weeks, 12 months and 2 years).
-- **Google sign-in:** create an OAuth client (Web application) in Google Cloud Console, add the site URL as an authorised JavaScript
-  origin, put the two values into SSM (`/yeo/GOOGLE_CLIENT_ID`, `/yeo/GOOGLE_CLIENT_SECRET`), then `npm run deploy`.
+- **Google sign-in** (on since 2026-12-12): it uses an OAuth client (Web application) from Google Cloud Console whose authorised JavaScript
+  origins are the site URL and `http://localhost:5173`. To change the client, put its two values into SSM (`/yeo/GOOGLE_CLIENT_ID`,
+  `/yeo/GOOGLE_CLIENT_SECRET` as `SecureString`), then `npm run deploy`. While the client's consent screen is in *Testing*, only the Google
+  accounts on its test user list can sign in; *Publish app* opens it to every Google account (name and email need no review by Google).
 - **Email (passcodes):** put the mail server into SSM: `/yeo/SMTP_HOST` (for Gmail `smtp.gmail.com`), `/yeo/SMTP_PORT` (465),
   `/yeo/SMTP_USER`, `/yeo/SMTP_PASS` (`--type SecureString`; for Gmail an app password), optional `/yeo/MAIL_FROM`, then
   `npm run deploy`. Until then passcodes are shown on screen.

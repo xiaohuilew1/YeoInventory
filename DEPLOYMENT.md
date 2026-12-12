@@ -19,8 +19,8 @@ Related files in this repository: `deploy/aws/user-data.sh` (EC2 bootstrap), `de
 
 ## Deployment record (2026-12-09, region ap-southeast-2)
 
-Live URL: **https://donldlr815efo.cloudfront.net**. The app is empty: register a business owner to begin. Google sign-in is off
-(`GOOGLE_CLIENT_ID` is not set). [README section 7](README.md#7-cloud-environment-aws) says how to find each resource.
+Live URL: **https://donldlr815efo.cloudfront.net**. The app is empty: register a business owner to begin. Google sign-in is on
+since 2026-12-12 (see that day in the record below). [README section 7](README.md#7-cloud-environment-aws) says how to find each resource.
 
 | What | Name or tag |
 |---|---|
@@ -71,7 +71,17 @@ deployments with `npm run deploy`, each followed by the 5 public checks, which a
 | `203ec6f` | `2a97683` | The rest of the bug list (N1 to AI1), merged with `main`. Deployed with `-Sql sql/fix_nt_link.sql`, and both `ALTER` statements ran on the RDS database. The service log from before this deployment showed the N1 error on the live site ("Check constraint 'nt_link' is violated"): a purchase order approval had been undone, so that order has to be approved again |
 | `cf36b87` | `203ec6f` | Lists inside popups no longer resize the popup. About 19:26 Malaysia time, no SQL file, 16 seconds on the server; the live bundle (`index-UheMNcQY.js`) serves the new `fitList` |
 
-The check below was made at 10:05, before these deployments.
+**2026-12-12: the date picker fix, then Google sign-in.** In the morning `362dbf2` replaced `cf36b87`: a date box's calendar closes once
+the date is typed, so it no longer covers Save and the red messages (no SQL file; the 5 public checks passed).
+
+Later that day Google sign-in was switched on, with no code change. The OAuth client (type Web application) was made in Google Cloud
+Console; its authorised JavaScript origins are the live URL and `http://localhost:5173` (`npm run dev`). Before it was used, the client was
+checked against Google with no browser: its ID and secret are a valid pair (a made-up code is refused as `invalid_grant`, a wrong secret as
+`invalid_client`), and Google's sign-in accepts both origins and refuses others. The two values went into SSM as `/yeo/GOOGLE_CLIENT_ID`
+(String) and `/yeo/GOOGLE_CLIENT_SECRET` (SecureString), and `main` was deployed again (the only commits after `362dbf2` are documents), which
+loaded them. `/api/auth/google/config` now answers with the client ID instead of `null`.
+
+The check below was made at 10:05 on 2026-12-11, before the deployments of that day.
 
 ### Check of 2026-12-11: the latest code is live
 

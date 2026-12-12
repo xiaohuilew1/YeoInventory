@@ -495,8 +495,11 @@ Company section no longer mention a Join link or a Regenerate button.
 
 - **Email:** the SMTP settings (for example a Gmail address and app password) are not set. Until they are, the passcode is
   shown on screen, so anyone who can reach the site can register a company. Put them in SSM (README section 10).
-- **Google sign-in** is built but off until an OAuth client exists and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set.
-- **Regenerate the Groq key** after the assignment, since it was shared in the chat; then update `.env` and `/yeo/GROQ_API_KEY`.
+- **Google sign-in:** done on 2026-12-12. The OAuth client exists and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set in
+  `.env` and SSM ([DEPLOYMENT.md](DEPLOYMENT.md#deployment-record-2026-12-09-region-ap-southeast-2)). If the client's consent screen is
+  in *Testing*, only the Google accounts on its test user list can sign in.
+- **Regenerate the Groq key and the Google client secret** after the assignment, since both were shared in the chat; then update `.env`,
+  `/yeo/GROQ_API_KEY` and `/yeo/GOOGLE_CLIENT_SECRET`.
 - **Mock-ups:** `design/` still shows what the checklist replaced (the availability toggle, the record order form, the
   status `Amended`). The checklist wins (CLAUDE.md).
 - **Snapshot:** `before-checklist-2026-12-10` can be deleted once it is no longer wanted (it costs a little storage).
