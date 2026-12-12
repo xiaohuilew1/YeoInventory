@@ -6,7 +6,8 @@ export type Slice = { n: string; v: number; c?: string; l?: string };
 export type Totals = { sales: number; cost: number; items: number; orders: number };
 export type Dish = { n: string; category: string; sold: number; prev: number; revenue: number; cost: number };
 export type BizData = { current: Totals; previous: Totals; dishes: Dish[]; trend: { unit: string; labels: string[]; vals: number[] }; categories: Slice[] };
-export type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; closing: number };
+// adjusted: what stock counts corrected (+ found, − missing), so opening + received − used − wasted + adjusted = closing
+export type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; adjusted: number; closing: number };
 export type InvData = {
   closingValue: number; usedValue: number; wastedValue: number; stockOuts: string[]; expiringSoon: number; expiringValue: number; pastExpiry: number;
   movement: Move[]; usage: Slice[]; categories: Slice[]; reasons: Slice[];

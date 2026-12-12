@@ -2,7 +2,7 @@
 // barChart / lineChart / pieChart and the small builders are ported from design/reports.html;
 // the three report functions are fed the real numbers from the API.
 import { fmtD, MARGIN_TARGET, WASTE_TARGET } from '../../shared/reports';
-import { fmtQty } from '../../shared/ingredients';
+import { fmtQty, fmtChange } from '../../shared/ingredients';
 import { showPhone } from '../../shared/countries';
 import type { Slice, BizData, InvData, ExcData, Move, Repeat, Dish } from '../../shared/insights';
 export type { BizData, InvData, ExcData };
@@ -176,7 +176,8 @@ const REASON_COLOURS: Record<string, string> = {
 
 // one row of the movement table
 export const moveRow = (g: Move, r = 'r') => '<tr><td>' + esc(g.name) + '</td><td class="' + r + '">' + qty(g.opening, g.unit) + '</td><td class="' + r + '">' + qty(g.received, g.unit)
-  + '</td><td class="' + r + '">' + qty(g.used, g.unit) + '</td><td class="' + r + '">' + qty(g.wasted, g.unit) + '</td><td class="' + r + '">' + qty(g.closing, g.unit) + '</td></tr>';
+  + '</td><td class="' + r + '">' + qty(g.used, g.unit) + '</td><td class="' + r + '">' + qty(g.wasted, g.unit) + '</td><td class="' + r + '">' + fmtChange(g.adjusted) + ' ' + esc(g.unit)
+  + '</td><td class="' + r + '">' + qty(g.closing, g.unit) + '</td></tr>';
 
 export function repInv(d: InvData, c: Ctx) {
   const rate = pct(d.wastedValue, d.usedValue);
@@ -193,9 +194,10 @@ export function repInv(d: InvData, c: Ctx) {
     + statbx('Expiring soon', plural(d.expiringSoon, 'batch', 'batches'), d.expiringSoon ? 'a' : '', 'within 7 days of today · ' + rm(d.expiringValue) + ' at risk')
     + '</div>'
     + '<div class="sechd">Movement by ingredient</div>'
-    + '<table class="ptab2"><thead><tr><th>Ingredient</th><th class="r">Opening</th><th class="r">Received</th><th class="r">Used</th><th class="r">Wasted</th><th class="r">Closing</th></tr></thead><tbody>'
-    + (d.movement.map(g => moveRow(g)).join('') || '<tr><td colspan="6">No ingredients yet.</td></tr>')
+    + '<table class="ptab2"><thead><tr><th>Ingredient</th><th class="r">Opening</th><th class="r">Received</th><th class="r">Used</th><th class="r">Wasted</th><th class="r">Count correction</th><th class="r">Closing</th></tr></thead><tbody>'
+    + (d.movement.map(g => moveRow(g)).join('') || '<tr><td colspan="7">No ingredients yet.</td></tr>')
     + '</tbody></table>'
+    + '<div class="pnote">Opening + received − used − wasted ± count correction = closing · a count correction is what a stock count found (+) or found missing (−)</div>'
     + '<div class="sechd">Ingredient consumption · most used</div>'
     + chartBox('Top ' + tb.half + ' ingredients by usage value (RM)', 'What the kitchen consumed most, from dish sales · keep these stocked and watch their prices', barChart(tb.top))
     + '<div class="sechd">Ingredient consumption · least used</div>'

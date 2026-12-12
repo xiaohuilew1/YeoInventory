@@ -290,6 +290,7 @@ tbody tr:last-child td{border-bottom:none}
 .ptab2 .pos{color:var(--green);font-weight:700}
 .ptab2 .neg{color:var(--red);font-weight:700}
 .ptab2 tr.tot td{background:#111216;color:#fff;font-weight:700;border-bottom:none}
+.pnote{font-size:9px;color:#8b8e99;margin-top:6px;line-height:1.5}
 .apill{display:inline-flex;align-items:center;gap:4px;font-size:8px;font-weight:700;border-radius:99px;padding:2px 7px;white-space:nowrap;border:1px solid}
 .apill i{width:5px;height:5px;border-radius:99px;background:currentColor;flex-shrink:0}
 .apill.r{color:#c93a30;border-color:rgba(201,58,48,.4);background:rgba(201,58,48,.07)}

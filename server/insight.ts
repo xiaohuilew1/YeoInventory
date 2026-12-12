@@ -15,7 +15,7 @@ function keyFigures(type: string, d: any) {
   if (type === 'Inventory Health') {
     return { closingValue: d.closingValue, usedByOrdersValue: d.usedValue, wastedValue: d.wastedValue, outOfStock: d.stockOuts.slice(0, 5),
       expiringWithin7Days: d.expiringSoon, mostUsed: d.usage.slice(0, 5),
-      movement: d.movement.slice(0, 8).map((m: any) => ({ ingredient: m.name, unit: m.unit, opening: m.opening, in: m.received, out: m.out, closing: m.closing })) };
+      movement: d.movement.slice(0, 8).map((m: any) => ({ ingredient: m.name, unit: m.unit, opening: m.opening, received: m.received, used: m.used, wasted: m.wasted, countCorrection: m.adjusted, closing: m.closing })) };
   }
   return { totalWastedValue: d.total, usedByOrdersValue: d.usedValue, byReason: d.reasons.slice(0, 6), byIngredient: d.ingredients.slice(0, 6), events: d.events.length };
 }

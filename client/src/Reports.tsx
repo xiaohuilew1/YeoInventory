@@ -6,14 +6,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { go, pageZoom, User } from './api';
 import { call, rm, useModal, useToast, Count, Icon, P, AiBody, niceMax, typed } from './ui';
-import { fmtQty } from '../../shared/ingredients';
+import { fmtQty, fmtChange } from '../../shared/ingredients';
 import { REPORT_TYPE, PERIOD_TYPE, type ReportType, type PeriodType } from '../../shared/codes';
 import { MONTH_NAMES, todayIso, addDays, daysIn, fmtD, rangeLabel, weekOf, weekLabel, rangeError } from '../../shared/reports';
 import { repBiz, repInv, repExc, Ctx } from './reportPaper';
 import { isRealDate, cleanText } from '../../shared/schemas';
 import { DatePicker } from './DatePicker';
 
-type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; closing: number };
+type Move = { name: string; unit: string; opening: number; received: number; used: number; wasted: number; adjusted: number; closing: number };
 type Analytics = {
   from: string; to: string; firstYear: number;
   tiles: { valuation: number; atRisk: number; wastage: number; openPo: number };
@@ -213,18 +213,20 @@ export default function Reports({ me }: { me: User }) {
           <div className="cs">{PER_TEXT[period].move}</div>
           <div className="tblwrap">
             <table aria-label="Stock movement summary">
-              <thead><tr><th>Ingredient</th><th>Opening stock</th><th>Received</th><th>Used</th><th>Wasted</th><th>Closing stock</th></tr></thead>
+              <thead><tr><th>Ingredient</th><th>Opening stock</th><th>Received</th><th>Used</th><th>Wasted</th><th>Count correction</th><th>Closing stock</th></tr></thead>
               <tbody>
                 {a.movement.map(g => (
                   <tr key={g.name}><td>{g.name}</td>
-                    {[g.opening, g.received, g.used, g.wasted, g.closing].map((v, i) => <td key={i} className="num">{fmtQty(v)} {g.unit}</td>)}
+                    {[g.opening, g.received, g.used, g.wasted].map((v, i) => <td key={i} className="num">{fmtQty(v)} {g.unit}</td>)}
+                    <td className="num">{fmtChange(g.adjusted)} {g.unit}</td>
+                    <td className="num">{fmtQty(g.closing)} {g.unit}</td>
                   </tr>
                 ))}
-                {!a.movement.length && <tr><td colSpan={6} style={{ fontWeight: 400, color: 'var(--ink3)' }}>No stock movements in this period.</td></tr>}
+                {!a.movement.length && <tr><td colSpan={7} style={{ fontWeight: 400, color: 'var(--ink3)' }}>No stock movements in this period.</td></tr>}
               </tbody>
             </table>
           </div>
-          <div className="notel">Figures from the stock movement log, aggregated for the selected period.</div>
+          <div className="notel">Figures from the stock movement log, aggregated for the selected period · opening + received − used − wasted ± count correction = closing. A count correction is what a stock count found (+) or found missing (−).</div>
         </section>
 
         {/* saved reports, and a date range report for the business owner */}

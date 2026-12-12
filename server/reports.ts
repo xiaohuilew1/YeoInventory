@@ -1,6 +1,6 @@
 // REPORTS. Three report types, each worked out from the stock movements and the orders:
 //   · Business Performance: orders, quantity sold per menu item, share of each menu category, total sales
-//   · Inventory Health: opening, in, out and closing quantity per ingredient, and what orders used
+//   · Inventory Health: opening, received, used, wasted, count corrections and closing quantity per ingredient
 //   · Wastage Exceptions: wasted quantity per ingredient, by reason
 // Weekly (Monday to Sunday), Monthly and Yearly reports are made by the system once their period has ended
 // (every night, catching up on any it missed). The business owner makes Date Range reports (at most 366 days).
@@ -26,9 +26,10 @@ router.use(only(...MANAGERS));
 // a movement adds stock (Restock, Return) or takes it away (Deduction, Removal)
 const SIGNED = "IF(m.Movement_Type IN ('Restock', 'Return'), m.Quantity, -m.Quantity)";
 
-// every ingredient with its stock at the start and end of the period, what came in, what went out (orders,
-// net of returns, plus removals), what orders used and what was wasted; plus every movement in the period
-// (for the trend) and every wastage event. Stock at any moment = the sum of all movements before it.
+// every ingredient with its stock at the start and end of the period, what was received (deliveries), what orders
+// used (net of returns), what was wasted and what stock counts corrected (+ found, − missing), so that
+// opening + received − used − wasted + adjusted = closing; plus every movement in the period (for the trend) and
+// every wastage event. Stock at any moment = the sum of all movements before it.
 export async function stockPeriod(companyId: string, from: string, to: string) {
   const end = addDays(to, 1);
   const [ings] = await db.query<any[]>(
@@ -46,7 +47,7 @@ export async function stockPeriod(companyId: string, from: string, to: string) {
      WHERE i.Business_Owner_ID = ? AND m.Movement_Date >= ? AND m.Movement_Date < ?
      ORDER BY m.Movement_Date, m.Movement_ID`, [companyId, from, end]);
 
-  const list = ings.map(i => ({ ...i, archived: !!i.archived, opening: Number(i.opening), closing: Number(i.closing), received: 0, used: 0, wasted: 0, out: 0 }));
+  const list = ings.map(i => ({ ...i, archived: !!i.archived, opening: Number(i.opening), closing: Number(i.closing), received: 0, used: 0, wasted: 0, adjusted: 0 }));
   const byId = new Map(list.map(i => [i.id, i]));
   const events: { at: string; name: string; unit: string; qty: number; reason: string; group: string; who: string; value: number }[] = [];
   const valued: { at: string; use: number; waste: number }[] = [];   // money per movement, for the trend chart
@@ -55,24 +56,26 @@ export async function stockPeriod(companyId: string, from: string, to: string) {
     const g = byId.get(m.ingredientId);
     if (!g) continue;
     const qty = Number(m.qty);
-    if (m.type === 'Restock') g.received += qty;
+    // a stock count adds what was found (Restock) or takes away what was missing (Removal)
+    if (m.reason === COUNT_CORRECTION && (m.type === 'Restock' || m.type === 'Removal')) g.adjusted += m.type === 'Restock' ? qty : -qty;
+    else if (m.type === 'Restock') g.received += qty;
     else if (m.type === 'Deduction' || m.type === 'Return') {
       const used = m.type === 'Deduction' ? qty : -qty;
       g.used += used;
-      g.out += used;
       valued.push({ at: m.at, use: used * g.cost, waste: 0 });
     } else if (m.type === 'Removal') {
-      g.out += qty;
-      if (m.reason !== COUNT_CORRECTION) {
-        g.wasted += qty;
-        events.push({ at: m.at, name: g.name, unit: g.unit, qty, reason: m.reason, group: reasonGroup(m.reason), who: m.who, value: r2(qty * g.cost) });
-        valued.push({ at: m.at, use: 0, waste: qty * g.cost });
-      }
+      g.wasted += qty;
+      events.push({ at: m.at, name: g.name, unit: g.unit, qty, reason: m.reason, group: reasonGroup(m.reason), who: m.who, value: r2(qty * g.cost) });
+      valued.push({ at: m.at, use: 0, waste: qty * g.cost });
     }
   }
-  for (const g of list) for (const k of ['opening', 'closing', 'received', 'used', 'wasted', 'out'] as const) g[k] = r3(g[k]);
+  for (const g of list) for (const k of ['opening', 'closing', 'received', 'used', 'wasted', 'adjusted'] as const) g[k] = r3(g[k]);
   return { ingredients: list, events, valued };
 }
+
+// an ingredient shows in a movement table when it had stock or anything happened to it in the period
+const moved = (g: { opening: number; received: number; used: number; wasted: number; adjusted: number; closing: number }) =>
+  !!(g.opening || g.received || g.used || g.wasted || g.adjusted || g.closing);
 
 // total money value of a list of ingredients for one field (e.g. closing stock × unit cost)
 const valueOf = (list: any[], field: string) => r2(list.reduce((s, g) => s + g[field] * g.cost, 0));
@@ -186,7 +189,7 @@ router.get('/analytics', async (req, res) => {
     },
     bars: groupBy(current, g => g.category, g => g.closing * g.cost),
     trend: { labels: b.labels, usage: fill(b, stock.valued, v => v.at, v => v.use), waste: fill(b, stock.valued, v => v.at, v => v.waste) },
-    movement: current.filter(g => g.opening || g.received || g.out || g.closing),
+    movement: current.filter(moved),
     insight: {
       usage: useValue, wastage: wasteValue, orders: new Set(sales.map(l => l.orderId)).size,
       topReason: groupBy(stock.events, e => e.group, e => e.value)[0]?.n ?? null,
@@ -230,7 +233,7 @@ async function businessReport(companyId: string, p: Period) {
   };
 }
 
-// Inventory Health: opening, in, out and closing per ingredient, what orders used, stock value by category
+// Inventory Health: opening, received, used, wasted, adjusted and closing per ingredient, stock value by category
 async function inventoryReport(companyId: string, p: Period) {
   const stock = await stockPeriod(companyId, p.from, p.to);
   const list = stock.ingredients;
@@ -242,7 +245,7 @@ async function inventoryReport(companyId: string, p: Period) {
      FROM Batch b JOIN Ingredient i ON i.Ingredient_ID = b.Ingredient_ID
      WHERE i.Business_Owner_ID = ? AND b.Quantity_Remaining > 0`, [companyId]);
   const usage = list.map(g => ({ n: g.name, v: r2(g.used * g.cost) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v || a.n.localeCompare(b.n));
-  const movement = list.filter(g => g.opening || g.received || g.out || g.closing);
+  const movement = list.filter(moved);
   return {
     hasData: movement.length > 0,
     closingValue: valueOf(list, 'closing'),

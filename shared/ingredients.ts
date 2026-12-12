@@ -30,6 +30,8 @@ export const cleanIngredient = (f: Form) => cleanForm(f,
 export const round3 = (v: number) => Math.round(v * 1000) / 1000;
 // a quantity for display: at most 3 decimals, no trailing zeros (4, 11.6, 0.125)
 export const fmtQty = (v: number) => String(round3(v));
+// a change in quantity for display: +1.5, −2 (a true minus sign), 0
+export const fmtChange = (v: number) => (round3(v) > 0 ? '+' : round3(v) < 0 ? '−' : '') + fmtQty(Math.abs(v));
 
 // today's date as YYYY-MM-DD
 export const todayIso = today;
