@@ -9,7 +9,7 @@ import { call, rm, fmtDate, firstName, useModal, useLeave, changed, layerOpen, u
 import type { Guard } from './ui';
 import { Form, hasErrors, cleanText, noSpaces } from '../../shared/validate';
 import { fmtQty, todayIso, expiryWithQty } from '../../shared/ingredients';
-import { checkSupplier, cleanSupplier, checkPoLines, expectedError, lastDelivery, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
+import { checkSupplier, cleanSupplier, checkPoLines, expectedError, lastDelivery, lineAmount, paymentTerms, poTotal, poReasonError, suggestedQty, suggestionWorking } from '../../shared/suppliers';
 import { leadLabel, PO_STATUS, type PoStatus } from '../../shared/codes';
 import PhoneInput, { splitPhone } from './PhoneInput';
 import { showPhone } from '../../shared/countries';
@@ -612,7 +612,7 @@ function PoModal({ editing, suppliers, ingredients, close, saved, addSupplier }:
                     touch={v => { if (v && !choices.some(i => sameName(i.name, v)) && !(r.ingredientId && sameName(v, r.name))) setErrors(e => ({ ...e, ['line' + k]: 'Choose an ingredient from the list' })); }} />
                   <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder={`Qty${g ? ` (${g.unit})` : ''}`} aria-label="Quantity ordered" value={r.qty} onChange={e => setRow(k, { qty: typed(e.target, true) })} />
                   <input className="fld num" type="text" inputMode="decimal" autoComplete="off" placeholder="RM / unit" aria-label="Unit price (RM)" value={r.price} onChange={e => setRow(k, { price: typed(e.target, true) })} />
-                  <span className="amt num">{rm(Number(r.qty) * Number(r.price) || 0)}</span>
+                  <span className="amt num">{rm(lineAmount(r.qty, r.price))}</span>
                   <button type="button" className="ibtn del" aria-label="Remove line" onClick={() => { setRows(rs => rs.filter((_, i) => i !== k)); setErrors({}); }}><Icon d={P.x} size={12} w={1.6} /></button>
                 </div>
                 {g && g.stock <= g.min && <div className="working">{g.name} is low · suggested {fmtQty(g.suggestion?.qty ?? suggestedQty(g.stock, g.min))} {g.unit} · {suggestionWorking(g.stock, g.min, g.unit, g.suggestion)}<span className="mlabel">{METHOD_LABEL[g.suggestion?.method ?? 'rule']}</span></div>}

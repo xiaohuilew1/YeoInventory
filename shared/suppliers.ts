@@ -85,9 +85,16 @@ export function expectedError(expected: string, poDate: string) {
   return '';
 }
 
-// a purchase order's total: Quantity_Ordered × Unit_Price of every line
+// one line's amount, Quantity_Ordered × Unit_Price; while a quantity or price typed in the form is not a number yet
+// (e.g. "fourteen") the line counts as 0, never as NaN
+export const lineAmount = (qty: string | number, price: string | number) => {
+  const v = Number(qty) * Number(price);
+  return Number.isFinite(v) ? v : 0;
+};
+
+// a purchase order's total: the amounts of every line
 export const poTotal = (lines: { qty: string | number; price: string | number }[]) =>
-  Math.round(lines.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0) * 100) / 100;
+  Math.round(lines.reduce((s, l) => s + lineAmount(l.qty, l.price), 0) * 100) / 100;
 
 // the reason to reject or cancel a purchase order (Purchase_Order.Reason): required, 2 to 255 characters
 export const poReasonError = (status: 'Rejected' | 'Cancelled', v: string) =>
